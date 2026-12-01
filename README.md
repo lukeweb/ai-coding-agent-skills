@@ -2,6 +2,8 @@
 
 A personal, tool-agnostic collection of reusable skills for AI coding agents. Each skill captures guidance that can be reused across projects, so you do not have to write the same instructions again.
 
+> **Note:** All skills in this repository are written with the help of AI coding agents. Each one is reviewed and directed by the maintainer, but check a skill against your own requirements before relying on it, especially its safety and permission rules.
+
 ## Available skills
 
 | Skill | Description |
