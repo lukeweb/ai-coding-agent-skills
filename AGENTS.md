@@ -7,6 +7,7 @@ Repository of reusable, tool-agnostic skills for AI coding agents. See `README.m
 - Each skill lives in `skills/<skill-name>/` and is defined by a `SKILL.md` with YAML `name` and `description`, followed by instructions. Supporting files go in `assets/`, `references/` and `scripts/` next to it.
 - Keep skills focused and concise to save context; each `SKILL.md` stays under 250 lines.
 - Git skills: `git-commit` (staging, messages, commits, push) and `git-branching` (branches, merges, conflicts, PRs, amend and squash on request). `git-branching` hands staging and commit messages to `git-commit`.
+- Multi-agent skills: `multi-agent-dev` (peers run in the background) and `multi-agent-herdr` (each peer runs in a visible Herdr pane). They use the same agent names and `agents.yml`, and are self-contained copies: apply fixes to shared files (`scripts/run-agent.sh`, `scripts/lib/antigravity.py`, `references/`, `references/prompts/`, `assets/`) and to the common workflow in `SKILL.md` to both skills.
 
 ## Adding or changing a skill
 
