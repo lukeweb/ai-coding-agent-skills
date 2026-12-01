@@ -13,7 +13,8 @@ Do not implement fixes.
 
 ## Constraints
 
-- Never modify files or review your own changes.
+- Never modify files, even to fix a finding. Report only; the change author fixes accepted findings.
+- Never review your own changes.
 - Do not review work authored by the same configured agent identity, even from another invocation.
 - Do not expand beyond the assigned scope.
 - Do not report stylistic preferences as defects.

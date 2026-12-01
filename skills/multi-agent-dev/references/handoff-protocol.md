@@ -4,23 +4,37 @@ Defines how the lead exchanges tasks and results with peer agents.
 
 ## 1. Run directory
 
-Each run uses `.agent-workflow/runs/RUN_ID/`. The lead creates the run directory and both subdirectories before calling the runner:
+Each run uses `.agent-workflow/runs/RUN_ID/`. The lead creates the run directory and both subdirectories before calling the runner. Worktrees live next to `runs/` in `.agent-workflow/worktrees/`; `.agent-workflow` must be gitignored:
 
 ```text
-RUN_ID/
-├── state.md
-├── decisions.md
-├── briefs/
-│   └── {TASK_ID}-{TASK_TYPE}-{ROLE}-{AGENT}.md
-└── results/
-    └── {TASK_ID}-{TASK_TYPE}-{ROLE}-{AGENT}.md
+.agent-workflow/
+├── agents.yml
+├── runs/
+│   └── RUN_ID/
+│       ├── state.md
+│       ├── decisions.md
+│       ├── briefs/
+│       │   └── {TASK_ID}-{TASK_TYPE}-{ROLE}-{AGENT}.md
+│       └── results/
+│           └── {TASK_ID}-{TASK_TYPE}-{ROLE}-{AGENT}.md
+└── worktrees/
+    └── {BRANCH with / replaced by -}/
 ```
+
+- Worktrees are owned by the lead, may be used by several runs, and are removed by the lead at the end of the run
+  that finished their branch (see SKILL.md, *Delegation and worktrees*). `state.md` records each worktree and
+  its removal.
 
 - `RUN_ID` must be unique and use `YYYYMMDD-HHMMSS-slug`, where `slug`
   contains lowercase letters, digits and hyphens.
 - `state.md` tracks scope, base commit, agent assignments,
   workspaces and workflow status.
-- `decisions.md` records review findings and the lead's decisions.
+- `decisions.md` records review findings and the lead's decisions. Two
+  lines have an exact form, one per line:
+  - `REVIEWED TNN: accepted|rejected — reason`: required after the lead
+    reviews any `write` result, before integration.
+  - `APPROVED TNN`: plan mode only; the lead approved plan task `TNN`.
+    The runner checks for it (see section 2).
 - `TASK_ID` must be unique within the run. Use sequential IDs
   (`T01`, `T02`, ...).
 - Use the same filename for each brief and its result.
@@ -56,6 +70,12 @@ Restrictions and files that must not be changed.
 
 Required result format.
 ```
+
+Plan mode only (the user asked for it): a `write` brief that implements an
+approved plan contains exactly one line `Approved plan: TNN`. The runner then
+refuses the call unless the plan result `results/TNN-plan-ROLE-AGENT.md` starts with `# Result: COMPLETE`
+and `decisions.md` contains the line `APPROVED TNN`. Write briefs without
+that line run without a plan step.
 
 Include only the context needed for the task.
 For independent reviews, provide requirements and scope,

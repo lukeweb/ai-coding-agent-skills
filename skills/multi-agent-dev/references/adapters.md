@@ -22,7 +22,8 @@ The runner passes only `PATH`, `HOME`, `TMPDIR`, locale, terminal and `WORKDIR` 
 ## Workspace
 
 - `WORKDIR` is canonicalized by the runner.
-- In `write` mode it must be the root of a registered, non-primary Git worktree.
+- In `write` mode it must be the root of a registered, non-primary Git worktree **directly inside this project's `.agent-workflow/worktrees/`**, and that worktree's primary working tree must be the project that owns the run folder. Paths are canonical, so a symlink cannot point a worktree outside the project.
+- In `read` mode it must be the project root or a directory inside it (for example a worktree in `.agent-workflow/worktrees/`). The project is the directory that contains the run's `.agent-workflow/`.
 - The runner takes an exclusive lock per canonical workspace. Concurrent calls in that workspace fail; a stale lock left after a crash fails closed and requires manual inspection.
 - `BRIEF` and `RESULT` are absolute paths by the time an adapter receives them. The runner restricts them to the matching run's `briefs/` and `results/` directories and rejects symlink files.
 - The runner requires GNU `timeout` or `gtimeout`, accepts a timeout from 1 through 86400 seconds, sends TERM at the limit and escalates to KILL after a 10-second grace period.
@@ -48,6 +49,20 @@ The adapter invokes `codex exec`, uses `-C` for `WORKDIR`, `-o` for `RESULT`, an
 The adapter invokes print mode (`-p`) and uses `--restricted` to constrain built-in file tools to the working directories, allows only `Read`, `Grep` and `Glob`, and denies MCP tools. `--restricted` requires Claude Code v2.1.248 or later; unsupported CLIs must fail. The CLI documentation states that `--tools` alone does not affect MCP tools, so the adapter explicitly denies them. Claude write mode is disabled because `acceptEdits` does not guarantee writes are confined to `WORKDIR`. Do not enable it by changing the permission mode; add and verify an OS-level sandbox before implementing a write adapter.
 
 The local Claude CLI was not available during this audit, so its installed version and runtime behavior could not be checked. The current official CLI reference documents `--restricted`, the `--tools` allowlist, MCP exclusions, and `--permission-mode`; verify installed version and behavior before use. The `sandbox_enforced` configuration value does not replace that check.
+
+### Antigravity CLI (`agy`)
+
+| Mode | Permission mode | Boundary |
+| --- | --- | --- |
+| `read` | `--mode plan` | Required deny rules in the user's settings, plus a Git-state check of `WORKDIR` after the call |
+| `write` | Disabled | — |
+
+The adapter runs `agy -p BRIEF_TEXT --mode plan --output-format json` from `WORKDIR` with stdin closed, and writes the `response` field to `RESULT` only when `status` is `SUCCESS` (`scripts/lib/antigravity.py`). Unlike Codex and Claude, `agy` has no per-run read-only flag or tool allowlist, and a denied action is soft-denied: the run still exits 0. `--sandbox` covers terminal commands only and silently does nothing where the OS sandbox is unavailable. The adapter therefore fails closed:
+
+- Before the call, `~/.gemini/antigravity-cli/settings.json` must contain `"permissions": {"deny": ["command(*)", "write_file(*)", "mcp(*)"]}` (deny rules apply in every mode). The adapter never edits that file; the user adds the rules. They apply to every `agy` session of that user, not only peer calls.
+- After the call, the adapter compares a fingerprint of `HEAD`, `git status`, the diff and untracked file contents in `WORKDIR`. Any change discards the result and exits 4. Ignored files are not covered, and the lead must not edit `WORKDIR` while the call runs.
+
+Write mode is disabled because `agy` cannot confine file edits to `WORKDIR`. Headless `plan` mode may return a plan rather than an answer in some versions; the result then fails validation. `agy` was not installed during this audit; verify the installed version, the settings format and that the deny rules block writes before setting `sandbox_enforced: true`. Authentication uses the OS keyring after one interactive `agy` login.
 
 ## Adding an adapter
 

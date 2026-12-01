@@ -161,3 +161,11 @@ Provide a concise summary of:
 - Unresolved failures with their likely causes, and limitations.
 
 Never claim a test passed unless it was actually executed.
+
+### Test output
+
+Always show the user the terminal output of every test run you report, copied verbatim in a code block, never paraphrased:
+
+- The exact command, and the runner's summary line (passed, failed and skipped counts, duration).
+- For each failure: the test name and its assertion message or error with the relevant stack lines.
+- The full output only when it is short (about 30 lines) or the user asks for it. Otherwise trim it to the parts above and say that it was trimmed.

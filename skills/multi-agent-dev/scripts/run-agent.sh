@@ -30,9 +30,20 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+# GNU timeout runs in its own process group, so signals sent to this runner (or its
+# group) do not reach it. Forward TERM to the running peer and wait for it to stop
+# before cleanup releases the workspace lock.
+peer_pid=""
+on_signal() {
+  if [ -n "$peer_pid" ]; then
+    kill -TERM "$peer_pid" 2>/dev/null
+    wait "$peer_pid" 2>/dev/null
+  fi
+  exit "$1"
+}
+trap 'on_signal 129' HUP
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
 
 [ "$#" -ge 4 ] && [ "$#" -le 5 ] ||
   fail "usage: run-agent.sh AGENT MODE BRIEF RESULT [TIMEOUT]" 2
@@ -85,6 +96,9 @@ run_parent=${run_dir%/*}
 [ "${run_parent##*/}" = runs ] || fail "invalid run directory" 2
 workflow_parent=${run_parent%/*}
 [ "${workflow_parent##*/}" = .agent-workflow ] || fail "invalid run directory" 2
+project_root=${workflow_parent%/*}
+[ -n "$project_root" ] || fail "invalid run directory" 2
+worktrees_dir="$workflow_parent/worktrees"
 [[ "$run_id" =~ ^[0-9]{8}-[0-9]{6}-[a-z0-9]+(-[a-z0-9]+)*$ ]] ||
   fail "RUN_ID must use YYYYMMDD-HHMMSS-slug" 2
 expected_result_dir="$run_dir/results"
@@ -122,13 +136,44 @@ if [ "$mode" = write ]; then
   [ "$top" != "$main" ] || fail "WORKDIR is the primary working tree" 2
   git -C "$top" worktree list --porcelain | grep -Fqx "worktree $top" ||
     fail "WORKDIR is not a registered Git worktree" 2
+  # Agents never work outside the project: write worktrees live in <project>/.agent-workflow/worktrees/NAME,
+  # and must belong to the same project as this run (paths are canonical, so symlinks cannot escape).
+  [ "$main" = "$project_root" ] || fail "WORKDIR belongs to a different project than this run" 2
+  [ "${top%/*}" = "$worktrees_dir" ] ||
+    fail "WORKDIR must be a worktree directly inside $worktrees_dir" 2
   WORKDIR=$top
 else
   WORKDIR=${WORKDIR:-$PWD}
   [ -d "$WORKDIR" ] || fail "WORKDIR does not exist" 2
   WORKDIR=$(cd "$WORKDIR" && pwd -P) || fail "cannot resolve WORKDIR path"
+  case "$WORKDIR" in
+    "$project_root"|"$project_root"/*) ;;
+    *) fail "WORKDIR must be inside this run's project ($project_root)" 2 ;;
+  esac
 fi
 export WORKDIR
+
+# Plan mode is opt-in (the user asks for it). A write brief that names an approved plan
+# runs only if that plan's result is COMPLETE and the lead recorded the approval.
+if [ "$mode" = write ]; then
+  plan_lines=$(grep -c '^Approved plan:' "$brief_abs")
+  if [ "$plan_lines" -gt 0 ]; then
+    [ "$plan_lines" -eq 1 ] || fail "brief must contain at most one 'Approved plan:' line" 2
+    plan_id=$(sed -nE 's/^Approved plan: (T[0-9]{2,})$/\1/p' "$brief_abs")
+    [ -n "$plan_id" ] || fail "use exactly 'Approved plan: TNN' (one task ID)" 2
+    [ "$plan_id" != "$task_id" ] || fail "a task cannot approve itself" 2
+    plan_result=""
+    for f in "$run_dir/results/$plan_id"-plan-*-*.md; do
+      [ -f "$f" ] && [ ! -L "$f" ] && plan_result=$f
+    done
+    [ -n "$plan_result" ] || fail "approved plan $plan_id has no plan result ($plan_id-plan-ROLE-AGENT.md) in this run" 2
+    [ "$(sed -n '1p' "$plan_result")" = '# Result: COMPLETE' ] ||
+      fail "plan $plan_id result is not '# Result: COMPLETE'" 2
+    { [ -f "$run_dir/decisions.md" ] && grep -qx "APPROVED $plan_id" "$run_dir/decisions.md"; } ||
+      fail "decisions.md has no 'APPROVED $plan_id' line; the lead must approve the plan first" 2
+  fi
+fi
+
 [ -n "${HOME:-}" ] && [ -d "$HOME" ] || fail "HOME must be set to an existing CLI configuration directory"
 
 # One exclusive lock per canonical workspace, shared across runs and roles.
@@ -169,8 +214,11 @@ env -i \
   TERM="${TERM:-dumb}" \
   WORKDIR="$WORKDIR" \
   "$tmo" --kill-after=10s "$limit_num" "$adapter" "$mode" "$brief_abs" "$result_abs" \
-  2>"$err_file"
+  2>"$err_file" &
+peer_pid=$!
+wait "$peer_pid"
 status=$?
+peer_pid=""
 
 if [ "$status" -ne 0 ]; then
   tail -n 20 "$err_file" >&2

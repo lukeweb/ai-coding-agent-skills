@@ -1,9 +1,13 @@
 # Example proposal; copy to .agent-workflow/agents.yml only after review.
 # sandbox_enforced is a declaration, not independent proof of host isolation.
+# Agent names are the CLI names. The same file works with multi-agent-dev
+# (background peers) and multi-agent-herdr (peers in visible Herdr panes).
 
 agents:
   # The lead does not need an adapter. Claude read is restricted by the
   # adapter; Claude write is deliberately disabled until an OS sandbox exists.
+  # A claude peer is the same agent as a claude lead: it never reviews the
+  # lead's work.
   claude:
     sandbox_enforced: false
     strengths: [design, implementation, testing, debugging]
@@ -14,6 +18,14 @@ agents:
   codex:
     sandbox_enforced: true
     strengths: [review, implementation, testing, debugging]
+
+  # Antigravity CLI (agy): read mode only. Disabled as written. Set it to true
+  # only after adding the required deny rules to
+  # ~/.gemini/antigravity-cli/settings.json and verifying them (see
+  # references/adapters.md); then it can be added as a reviewer or explorer.
+  antigravity:
+    sandbox_enforced: false
+    strengths: [review, exploration]
 
 roles:
   lead: claude
