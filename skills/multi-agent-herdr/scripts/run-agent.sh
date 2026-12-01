@@ -25,6 +25,7 @@ canonicalize_dir_path() {
 
 cleanup() {
   [ -z "${err_file:-}" ] || rm -f "$err_file"
+  [ -z "${out_file:-}" ] || rm -f "$out_file"
   if [ "${lock_acquired:-0}" -eq 1 ]; then
     rmdir "$lock_dir" 2>/dev/null || true
   fi
@@ -38,8 +39,24 @@ on_signal() {
   if [ -n "$peer_pid" ]; then
     kill -TERM "$peer_pid" 2>/dev/null
     wait "$peer_pid" 2>/dev/null
+    # Show what the peer and adapter reported before stopping (secrets redacted).
+    show_adapter_stdout
+    if [ -n "${err_file:-}" ] && [ -s "$err_file" ]; then
+      tail -n 60 "$err_file" | secret_redact >&2
+    fi
+    if [ -n "${result_abs:-}" ] && [ -f "$result_abs" ]; then
+      rm -f "$result_abs"
+      echo "FAIL: interrupted; partial result discarded" >&2
+    fi
   fi
   exit "$1"
+}
+# Adapter stdout (for example the final message `codex exec` prints) may contain the same
+# secrets as the result, so it is captured and shown only after the call, redacted.
+show_adapter_stdout() {
+  if [ -n "${out_file:-}" ] && [ -s "$out_file" ]; then
+    tail -n 200 "$out_file" | secret_redact
+  fi
 }
 trap 'on_signal 129' HUP
 trap 'on_signal 130' INT
@@ -153,6 +170,17 @@ else
 fi
 export WORKDIR
 
+# Briefs must never carry secrets: a brief is shown to the peer (and, in Herdr, on screen).
+# Report line numbers only, never the matched text.
+# shellcheck source=lib/secrets.sh
+. "$script_dir/lib/secrets.sh" || fail "cannot load secret patterns" 2
+secret_lines_found=$(secret_lines "$brief_abs")
+case $? in
+  1) ;;
+  0) fail "brief contains what looks like a secret (lines $secret_lines_found); remove it and use a placeholder such as <api-key>" 2 ;;
+  *) fail "brief could not be scanned for secrets" 2 ;;
+esac
+
 # Plan mode is opt-in (the user asks for it). A write brief that names an approved plan
 # runs only if that plan's result is COMPLETE and the lead recorded the approval.
 if [ "$mode" = write ]; then
@@ -196,6 +224,7 @@ else
   fail "timeout command not found (macOS: install coreutils for gtimeout)" 2
 fi
 err_file=$(mktemp "${TMPDIR:-/tmp}/multi-agent-workflow.XXXXXX") || fail "cannot create temporary error log"
+out_file=$(mktemp "${TMPDIR:-/tmp}/multi-agent-workflow.XXXXXX") || fail "cannot create temporary output log"
 
 if [ -e "$result_abs" ] || [ -L "$result_abs" ]; then
   [ -f "$result_abs" ] && [ ! -L "$result_abs" ] || fail "existing RESULT is not a regular file" 2
@@ -222,18 +251,35 @@ env -i \
   TERM="${TERM:-dumb}" \
   WORKDIR="$WORKDIR" \
   "$tmo" --kill-after=10s "$limit_num" "$adapter" "$mode" "$brief_abs" "$result_abs" \
-  2>"$err_file" &
+  >"$out_file" 2>"$err_file" &
 peer_pid=$!
 wait "$peer_pid"
 status=$?
 peer_pid=""
+show_adapter_stdout
+
+# Scan the result before anything else, also after a failed call: a result with a secret
+# (or one that cannot be scanned) is deleted so the lead never opens it.
+result_secret=""
+if [ -e "$result_abs" ] || [ -L "$result_abs" ]; then
+  secret_lines_found=$(secret_lines "$result_abs")
+  case $? in
+    1) ;;
+    0) result_secret="result contained what looks like a secret (lines $secret_lines_found); result discarded" ;;
+    *) result_secret="result could not be scanned for secrets; result discarded" ;;
+  esac
+  [ -z "$result_secret" ] || rm -f "$result_abs"
+fi
 
 if [ "$status" -ne 0 ]; then
-  tail -n 20 "$err_file" >&2
+  # Peer and adapter errors are shown to the lead with secret-looking lines redacted.
+  tail -n 60 "$err_file" | secret_redact >&2
+  [ -z "$result_secret" ] || echo "$agent $result_secret" >&2
   { [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; } &&
     fail "$agent timed out after ${limit_num}s (including termination grace period)"
   fail "$agent exited with status $status"
 fi
+[ -z "$result_secret" ] || fail "$agent $result_secret"
 
 [ -s "$result_abs" ] || fail "$agent produced no result file"
 case "$(sed -n '1p' "$result_abs")" in

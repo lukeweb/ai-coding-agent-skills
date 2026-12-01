@@ -76,16 +76,21 @@ These adapters run the CLI calls with the permission flags listed under *CLI map
 
 How a call works (`scripts/lib/herdr-pane.sh`):
 
-1. Requires `HERDR_ENV=1` and `HERDR_PANE_ID`. `run-agent.sh` passes `HERDR_ENV`, `HERDR_PANE_ID` and `HERDR_SOCKET_PATH` to the adapter (never to the peer process). Outside Herdr the adapter fails with exit 3; it never silently falls back to a background run; use the `multi-agent-workflow` skill (directory `multi-agent-dev`) outside Herdr.
-2. Splits the lead's pane (`herdr pane split --pane $HERDR_PANE_ID --no-focus --cwd WORKDIR`), right when it is wide and down when it is tall, and names the new pane `AGENT · MODE · BRIEF-NAME`. Focus stays with the lead.
+1. Requires `HERDR_ENV=1` and `HERDR_PANE_ID`, then checks the server with `herdr status --json` (plain `herdr status` exits 0 even without a server) and the lead's pane with `herdr pane get`. It exits 3 if the server is not running, the client and server are incompatible, or the pane cannot be reached, with Herdr's own error where there is one; `restart_needed` only produces a warning on stdout, which the runner shows after the call. The adapter never stops, restarts or upgrades the server. `run-agent.sh` passes `HERDR_ENV`, `HERDR_PANE_ID` and `HERDR_SOCKET_PATH` to the adapter (never to the peer process). Outside Herdr the adapter fails with exit 3; it never silently falls back to a background run; use the `multi-agent-workflow` skill (directory `multi-agent-dev`) outside Herdr.
+2. Splits the lead's pane (`herdr pane split --pane $HERDR_PANE_ID --no-focus --cwd WORKDIR`): right only if both halves keep at least 80 columns, otherwise down if both keep at least 12 rows, otherwise it refuses (exit 3) instead of making unusable panes; close finished peer panes or enlarge the lead's pane. If the layout cannot be read, it also refuses rather than splitting without a size check. It names the new pane `AGENT · MODE · BRIEF-NAME`. Focus stays with the lead.
 3. Writes a bash launcher to a private temporary directory and starts it with `herdr pane run`. The launcher wraps the peer in the same `env -i` allowlist as the runner, so the peer gets neither the pane shell's environment nor the `HERDR_*` variables.
-4. Blocks until the launcher writes its exit status, and returns that status. It fails if the agent has not started within 30 s or if the pane is closed while it runs.
+4. Blocks until the launcher writes its exit status, and returns that status. It fails if the agent has not started within 30 s (it never re-sends the command) or if the pane is closed while it runs. On a non-zero status, and when it stops a running peer on timeout or interrupt, it prints the last 40 pane lines (`herdr pane read ID --source recent-unwrapped --lines 40`) to stderr with secret-looking lines redacted (`scripts/lib/secrets.sh`), because the peer's own errors went to the pane, not to the runner. The runner shows the last 60 lines of adapter stderr, so the whole dump reaches the lead.
+   Herdr CLI errors (JSON on stderr) are passed through in the adapter's message, so codes such as `timeout` stay visible.
 5. On timeout or interrupt it sends TERM to the launcher's process group in the pane, so the peer stops too.
-6. It prints `herdr pane: ID (label)` on stdout and leaves the pane open with a "finished" footer. The lead closes it with `herdr pane close ID` after reading the result, and never closes panes it did not create.
+6. It prints `herdr pane: ID (label)` on stdout (the runner shows it after the call, with all adapter output) and leaves the pane open with a "finished" footer. The lead closes it with `herdr pane close ID` after reading the result, and never closes panes it did not create.
 
 Identity: a `claude` peer is the same agent as a `claude` lead; never let it review work the lead authored.
 
 Requirements: the `herdr` CLI (tested with 0.9.5), `python3`, `ps`/`pkill`. The pane shell can be bash, zsh or fish.
+
+Official `herdr` skill: Herdr ships its own agent skill (`herdr --skill`) that lets an agent fully control Herdr. It may be installed next to this one. A peer that loads it is still stopped by that skill's own `HERDR_ENV=1` gate, because the runner and the pane launcher strip all `HERDR_*` variables from peers. This is deliberate: never pass `HERDR_*` variables to a peer process.
+
+Testing: try adapter changes in a separate, named Herdr test session, not in the user's working session.
 
 ## Adding an adapter
 

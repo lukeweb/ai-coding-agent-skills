@@ -81,10 +81,18 @@ Include only the context needed for the task.
 For independent reviews, provide requirements and scope,
 not the lead's conclusions.
 
-Never include secrets, credentials or environment files. The runner strips
-ambient environment variables, but credentials in files readable by the
-agent process require a separate OS account/container with no host secret
-mounts.
+Never include secrets, credentials, environment variables or environment
+files; use placeholders such as `<api-key>` or `your-api-key-here`. The
+runner scans each brief before the call and each result after it, also
+after a failed call (`scripts/lib/secrets.sh`): a brief that looks like it
+contains a secret, or cannot be scanned, is refused, and such a result is
+discarded. Errors name line numbers only. The runner captures adapter output
+(stdout and stderr) and shows it only after the call, with secret-looking
+lines redacted. Code that only reads a secret
+(`os.environ["API_KEY"]`) is not flagged. The scan is best effort (an unlabelled password cannot be
+detected). The runner strips ambient environment variables, but credentials
+in files readable by the agent process require a separate OS
+account/container with no host secret mounts.
 
 ## 3. Result format
 

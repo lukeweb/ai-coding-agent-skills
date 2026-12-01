@@ -45,7 +45,8 @@ A personal, tool-agnostic collection of reusable skills for AI coding agents. Ea
     │       │   ├── claude.sh
     │       │   └── codex.sh
     │       └── lib/
-    │           └── antigravity.py
+    │           ├── antigravity.py
+    │           └── secrets.sh
     ├── multi-agent-herdr/
     │   ├── SKILL.md
     │   ├── assets/
@@ -67,7 +68,8 @@ A personal, tool-agnostic collection of reusable skills for AI coding agents. Ea
     │       └── lib/
     │           ├── antigravity.py
     │           ├── claude-stream.py
-    │           └── herdr-pane.sh
+    │           ├── herdr-pane.sh
+    │           └── secrets.sh
     └── unit-testing/
         └── SKILL.md
 ```
