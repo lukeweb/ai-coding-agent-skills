@@ -5,10 +5,11 @@
 #
 # A line is flagged when it contains either:
 # - a well-known token format at a word boundary: OpenAI-style sk-..., Stripe sk_live_/sk_test_,
-#   GitHub gh?_..., AWS AKIA..., Slack xox?-..., a private key header, a Bearer token, a JWT,
+#   GitHub gh?_..., GitLab glpat-..., Google AIza..., AWS AKIA..., Slack xox?-..., a private key header, a Bearer token,
+#   an Authorization: Basic header, a JWT,
 #   or credentials in a URL (scheme://user:pass@host); or
-# - an assignment or CLI flag for a secret-like name (api key, secret, token, password, access
-#   key, private key, client secret) whose literal value has 8+ characters and contains both a
+# - an assignment or CLI flag for a secret-like name (api key, secret, token, password, *_pass,
+#   *_pwd, access key, private key, client secret) whose literal value has 8+ characters and contains both a
 #   letter and a digit. Bare values end at a space, comma, semicolon or end of line; a value
 #   that continues with `.`, `(`, `[`, `:` or `$` is code or a URL/ID, not a secret
 #   (os.environ[...], settings.TOKEN, get_token(), http://..., arn:...). Quoted values that
@@ -23,11 +24,11 @@ _q="[\"']"
 _nq="[^\"'[:space:]<>]"
 _nq0="[^\"'[:space:]<>\$]"
 _nb="[^\"'[:space:]<>(),;.:\$[]"
-_name='(api[-_]?key|secret|token|passw(or)?d|access[-_]?key|private[-_]?key|client[-_]?secret)'
+_name='(api[-_]?key|secret|token|passw(or)?d|[a-z0-9]_(pass|pwd)|access[-_]?key|private[-_]?key|client[-_]?secret)'
 _lead="(${_name}[a-z0-9_-]*${_q}?[[:space:]]*(=>|:=|=|:)[[:space:]]*|--(api[-_]?key|secret|token|passw(or)?d)([[:space:]]+|=))"
 _end='([[:space:],;]|$)'
 
-secret_token_pattern="(^|[^a-z0-9_-])sk-[a-z0-9_-]{20,}|(^|[^a-z0-9_])sk_(live|test)_[a-z0-9]{16,}|(^|[^a-z0-9_])gh[pousr]_[a-z0-9]{30,}|(^|[^a-z0-9])akia[0-9a-z]{16}([^a-z0-9]|\$)|(^|[^a-z0-9_])xox[abprs]-[a-z0-9-]{10,}|-----begin [a-z ]*private key-----|bearer[[:space:]]+[a-z0-9._~+/=-]{20,}|(^|[^a-z0-9_-])eyj[a-z0-9_-]{10,}\\.[a-z0-9_-]{10,}\\.|[a-z][a-z0-9+.-]*://[^/[:space:]:@<>]*:[^/[:space:]@<>]{6,}@"
+secret_token_pattern="(^|[^a-z0-9_-])sk-[a-z0-9_-]{20,}|(^|[^a-z0-9_])sk_(live|test)_[a-z0-9]{16,}|(^|[^a-z0-9_])gh[pousr]_[a-z0-9]{30,}|(^|[^a-z0-9_-])glpat-[a-z0-9_-]{20,}|(^|[^a-z0-9_-])aiza[a-z0-9_-]{35}|(^|[^a-z0-9])akia[0-9a-z]{16}([^a-z0-9]|\$)|(^|[^a-z0-9_])xox[abprs]-[a-z0-9-]{10,}|-----begin [a-z ]*private key-----|bearer[[:space:]]+[a-z0-9._~+/=-]{20,}|authorization[\"']?[[:space:]]*[:=][[:space:]]*[\"']?basic[[:space:]]+[a-z0-9+/=]{8,}|(^|[^a-z0-9_-])eyj[a-z0-9_-]{10,}\\.[a-z0-9_-]{10,}\\.|[a-z][a-z0-9+.-]*://[^/[:space:]:@<>]*:[^/[:space:]@<>]{6,}@"
 secret_assign_long="${_lead}(${_q}${_nq0}${_nq}{7,}${_q}|${_nb}{8,}${_end})"
 secret_assign_digit="${_lead}(${_q}${_nq0}${_nq}*[0-9]${_nq}*${_q}|${_q}[0-9]${_nq}*${_q}|${_nb}*[0-9]${_nb}*${_end})"
 secret_assign_letter="${_lead}(${_q}${_nq}*[a-z]${_nq}*${_q}|${_nb}*[a-z]${_nb}*${_end})"
