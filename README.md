@@ -21,16 +21,26 @@ A personal, tool-agnostic collection of reusable skills for AI coding agents. Ea
 .
 ├── AGENTS.md              # rules for agents working in this repo (CLAUDE.md imports it)
 ├── README.md
-└── skills/
-    ├── git-branching/     # SKILL.md
-    ├── git-commit/        # SKILL.md
-    ├── multi-agent-dev/   # SKILL.md, assets/, references/ (prompts/), scripts/ (adapters/, lib/)
-    ├── multi-agent-herdr/ # same layout as multi-agent-dev, plus Herdr pane scripts
-    ├── reviewer/          # SKILL.md, references/criteria.md
-    └── unit-testing/      # SKILL.md
+├── skills/
+│   ├── git-branching/     # SKILL.md
+│   ├── git-commit/        # SKILL.md
+│   ├── multi-agent-dev/   # SKILL.md, assets/, references/ (prompts/), scripts/ (adapters/, lib/)
+│   ├── multi-agent-herdr/ # same layout as multi-agent-dev, plus Herdr pane scripts
+│   ├── reviewer/          # SKILL.md, references/criteria.md
+│   └── unit-testing/      # SKILL.md
+└── templates/
+    └── secret-guard/      # README.md, hook script, tests, example agent configs
 ```
 
 Each skill lives in its own directory and is defined by a `SKILL.md` file. The file begins with YAML metadata (`name` and `description`) followed by the instructions for the agent. Supporting assets, references, prompts and scripts live alongside it when needed; open a skill's directory for the full file list. For `multi-agent-dev` and `multi-agent-herdr`, `agents.example.yml` is a proposal, not an active configuration; follow the skill's setup and permission guidance before invoking peer agents.
+
+## Templates
+
+Standalone files to copy into your own projects. They do not depend on the skills.
+
+| Template | Description |
+| --- | --- |
+| [secret-guard](templates/secret-guard/README.md) | Hook that blocks AI coding agents from reading `.env` files and credentials or committing them. Enforced and tested with Claude Code and Codex; written rules for any other agent. |
 
 ## Using a skill
 
