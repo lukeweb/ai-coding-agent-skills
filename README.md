@@ -19,69 +19,18 @@ A personal, tool-agnostic collection of reusable skills for AI coding agents. Ea
 
 ```text
 .
-├── .gitignore
-├── AGENTS.md
-├── CLAUDE.md
+├── AGENTS.md              # rules for agents working in this repo (CLAUDE.md imports it)
 ├── README.md
-├── LICENSE
 └── skills/
-    ├── git-branching/
-    │   └── SKILL.md
-    ├── git-commit/
-    │   └── SKILL.md
-    ├── multi-agent-dev/
-    │   ├── SKILL.md
-    │   ├── assets/
-    │   │   └── agents.example.yml
-    │   ├── references/
-    │   │   ├── adapters.md
-    │   │   ├── handoff-protocol.md
-    │   │   └── prompts/
-    │   │       ├── explorer.md
-    │   │       ├── planner.md
-    │   │       ├── reviewer.md
-    │   │       └── worker.md
-    │   └── scripts/
-    │       ├── run-agent.sh
-    │       ├── adapters/
-    │       │   ├── antigravity.sh
-    │       │   ├── claude.sh
-    │       │   └── codex.sh
-    │       └── lib/
-    │           ├── antigravity.py
-    │           └── secrets.sh
-    ├── multi-agent-herdr/
-    │   ├── SKILL.md
-    │   ├── assets/
-    │   │   └── agents.example.yml
-    │   ├── references/
-    │   │   ├── adapters.md
-    │   │   ├── handoff-protocol.md
-    │   │   └── prompts/
-    │   │       ├── explorer.md
-    │   │       ├── planner.md
-    │   │       ├── reviewer.md
-    │   │       └── worker.md
-    │   └── scripts/
-    │       ├── run-agent.sh
-    │       ├── adapters/
-    │       │   ├── antigravity.sh
-    │       │   ├── claude.sh
-    │       │   └── codex.sh
-    │       └── lib/
-    │           ├── antigravity.py
-    │           ├── claude-stream.py
-    │           ├── herdr-pane.sh
-    │           └── secrets.sh
-    ├── reviewer/
-    │   ├── SKILL.md
-    │   └── references/
-    │       └── criteria.md
-    └── unit-testing/
-        └── SKILL.md
+    ├── git-branching/     # SKILL.md
+    ├── git-commit/        # SKILL.md
+    ├── multi-agent-dev/   # SKILL.md, assets/, references/ (prompts/), scripts/ (adapters/, lib/)
+    ├── multi-agent-herdr/ # same layout as multi-agent-dev, plus Herdr pane scripts
+    ├── reviewer/          # SKILL.md, references/criteria.md
+    └── unit-testing/      # SKILL.md
 ```
 
-Each skill lives in its own directory and is defined by a `SKILL.md` file. The file begins with YAML metadata (`name` and `description`) followed by the instructions for the agent. Supporting assets, references, prompts and scripts live alongside it when needed. For `multi-agent-dev` and `multi-agent-herdr`, `agents.example.yml` is a proposal, not an active configuration; follow the skill's setup and permission guidance before invoking peer agents.
+Each skill lives in its own directory and is defined by a `SKILL.md` file. The file begins with YAML metadata (`name` and `description`) followed by the instructions for the agent. Supporting assets, references, prompts and scripts live alongside it when needed; open a skill's directory for the full file list. For `multi-agent-dev` and `multi-agent-herdr`, `agents.example.yml` is a proposal, not an active configuration; follow the skill's setup and permission guidance before invoking peer agents.
 
 ## Using a skill
 
