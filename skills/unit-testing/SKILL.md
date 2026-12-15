@@ -115,7 +115,7 @@ Never mock the unit under test. Do not mock types you do not own when an existin
 - Use Arrange / Act / Assert when it improves clarity.
 - Keep expected values literal and explicit. Never calculate them using the implementation's logic.
 - Use loops only for explicit case tables or framework parametrization/property-based testing. Split tests when branching on case fields becomes complex.
-- Use self-explanatory synthetic data. Never use real credentials, personal data or production dumps.
+- Use self-explanatory synthetic data. Never use real credentials, personal data or production dumps. Do not open `.env` or credential files to find test configuration: use variable names, `.env.example` or fake values, and ask the user to set real ones.
 - Prefer project parametrization for structurally similar cases; otherwise keep cases separate.
 - Prefer small, clear duplication over abstractions that hide test intent. Reuse helpers when they improve clarity. Comment only on non-obvious behavior or decisions.
 
@@ -164,7 +164,7 @@ Never claim a test passed unless it was actually executed.
 
 ### Test output
 
-Always show the user the terminal output of every test run you report, copied verbatim in a code block, never paraphrased:
+Always show the user the terminal output of every test run you report, copied verbatim in a code block, never paraphrased. The one exception is a secret in the output: replace its value with `[secret]` and tell the user.
 
 - The exact command, and the runner's summary line (passed, failed and skipped counts, duration).
 - For each failure: the test name and its assertion message or error with the relevant stack lines.

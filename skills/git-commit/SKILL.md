@@ -22,8 +22,10 @@ through the normal permission prompts.
 
 ## Workflow
 
-1. **Inspect.** Run `git status`, `git diff`, `git diff --staged` and `git log --oneline -10`. Note the current
-   branch and flag a detached HEAD. `git diff` doesn't show untracked files, so read the relevant untracked text
+1. **Inspect.** Run `git status` and `git log --oneline -10`, then list changed files with `git diff HEAD --name-only`.
+   If one is an environment or credential file, exclude it from the diffs (`-- ':/' ':(exclude)<path>'`), name it to
+   the user and leave it out. Then run `git diff` and `git diff --staged`. Note the current branch and flag a detached
+   HEAD. `git diff` doesn't show untracked files, so read the relevant untracked text
    files, but never environment or credential files, and only list binaries or large files. Match the existing
    history's style (scopes, casing) when it already follows Conventional Commits.
 2. **Group.** Split the changes into logical commits, one concern each: tests, CI or tooling, docs, a fix, a feature.
@@ -35,6 +37,8 @@ through the normal permission prompts.
    risks, e.g. a commit that will make CI fail or an already failing baseline.
 4. **Commit after approval.** Stage explicit paths only, never `git add -A` or `git add .`. Right before each commit,
    compare `git diff --staged --name-only` with the approved files; if anything else is staged, stop and ask.
+   Also check the staged diff for tokens, passwords and private keys; if you find one, stop and report the file and
+   line, never the value.
    Pass the approved message unchanged with `git commit -F -` and a quoted heredoc (`<<'EOF'`). Then show
    `git log --oneline` for the new commits and `git status`.
 5. **If a hook fails,** the commit did not happen. Fix the problem or report it, then make a new commit. Don't amend,

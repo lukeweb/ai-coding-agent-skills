@@ -15,7 +15,9 @@ Staging and commit messages always go through the `git-commit` skill.
 
 ## Safety
 
-- Start with `git status`, the current branch and `git remote -v`.
+- Start with `git status`, the current branch and `git remote`. `git remote -v` can show a token stored in the URL; if it
+  does, write `[secret]` instead and tell the user.
+- Never open or print `.env` or credential files, and never put secrets in a PR title or body.
 - Ask before: switching branches with uncommitted changes, pulling, merging, rebasing, pushing, opening a PR,
   merging a PR, and deleting a local or remote branch. Never discard or stash the user's changes silently.
 - Never force-push. If an approved rewrite (amend or squash) touched commits that are already pushed, stop and give
@@ -73,7 +75,7 @@ Rebasing rewrites the branch's commits, so use it only when the user asks.
 
 1. After approval: `git fetch <remote>`, then `git merge <remote>/<default>`, or rebase if the user chose that.
 2. Resolve each conflict by understanding both sides. Never take `--ours` or `--theirs` wholesale; ask when the
-   intent is unclear.
+   intent is unclear. Don't open a conflicted `.env` or credential file; ask the user to resolve it.
 3. Confirm nothing is left with `git diff --name-only --diff-filter=U`, then run the project's tests.
 4. Stage the resolved paths explicitly, then, after approval, finish with `git merge --continue` (or
    `git rebase --continue`). Keep Git's default merge message; Conventional Commits doesn't apply to merge commits.
