@@ -1,2 +1,7 @@
 .DS_Store
 __pycache__/
+
+# Local agent skill setup and multi-agent configuration
+.claude/
+.agents/
+.agent-workflow/
