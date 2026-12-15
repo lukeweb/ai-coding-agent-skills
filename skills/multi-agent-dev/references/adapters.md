@@ -17,6 +17,8 @@ The runner validates the brief and intended result location against one run dire
 
 The configuration field `sandbox_enforced` is a declaration, not evidence that the host or CLI actually enforces isolation. CLI permission controls and OS/container isolation are different boundaries. Do not use peer agents where host credentials or other sensitive files are readable by the peer process. Use a separate OS account or isolated container with no host secret mounts for sensitive work.
 
+**`read` mode limits writes, not reads.** Codex with `--sandbox read-only` can read any file the user can, including `.env` and files in `HOME`; `claude --restricted` is confined to the working directories but can read a `.env` there. Project protections do not reliably reach peers: checked with Codex 0.172.0 and Claude Code 2.1.347, `--sandbox` overrides a Codex permission profile that denies `.env`, Codex skips project hooks that are not trusted, and `claude --restricted` ignores project settings and hooks. The "do not inspect credential files" line in the prompts is therefore an instruction, not a boundary. Keep real secrets out of the project and account that peers run in.
+
 The runner passes only `PATH`, `HOME`, `TMPDIR`, locale, terminal and `WORKDIR` to the peer process. It does not pass ambient API keys or other inherited environment variables. CLI authentication must be available through the CLI's own setup. Files in `HOME` remain readable according to the active sandbox and therefore need external isolation.
 
 ## Workspace
