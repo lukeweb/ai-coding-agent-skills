@@ -14,6 +14,7 @@ A personal, tool-agnostic collection of reusable skills for AI coding agents. Ea
 | [Unit Testing](skills/unit-testing/SKILL.md) | Language-agnostic guidance for designing, writing, reviewing and improving unit tests, including contracts, scenarios, test doubles, isolation, determinism, verification and flaky or failing tests. |
 | [Multi-Agent Development](skills/multi-agent-dev/SKILL.md) | Coordinate a lead and separate coding-agent CLI processes (Codex, Claude Code, Antigravity) for independent review, read-only exploration or isolated implementation, with configuration, handoff and safety guidance. |
 | [Multi-Agent Herdr](skills/multi-agent-herdr/SKILL.md) | The same multi-agent workflow, with each peer running in a new [Herdr](https://herdr.dev) pane next to the lead so you can watch it live; requires the lead to run inside Herdr. |
+| [Software Factory](skills/software-factory/SKILL.md) | *In development.* Takes one feature request through fixed stages (idea check, spec, design, build, review, delivery) with roles assigned to agents and models in one config file, several agents per role, peers in the background or in visible Herdr panes, and user approval of the idea, the spec and the final change. |
 
 ## Repository structure
 
@@ -27,6 +28,7 @@ A personal, tool-agnostic collection of reusable skills for AI coding agents. Ea
     ├── multi-agent-dev/   # SKILL.md, assets/, references/ (prompts/), scripts/ (adapters/, lib/)
     ├── multi-agent-herdr/ # same layout as multi-agent-dev, plus Herdr pane scripts
     ├── reviewer/          # SKILL.md, references/criteria.md
+    ├── software-factory/  # SKILL.md, assets/, references/ (roles/), scripts/ (adapters/, lib/)
     └── unit-testing/      # SKILL.md
 ```
 
