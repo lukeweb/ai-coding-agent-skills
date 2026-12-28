@@ -74,8 +74,10 @@ roles:
     agent: claude
     model: opus-5.6
 
-  # Writes the spec and design when architect_mode is enabled or auto.
-  # Several entries: each drafts independently; the lead compares and merges.
+  # Writes the spec and design when architect_mode is enabled or auto; in an
+  # analysis run, specs of the current code and the findings report.
+  # Several entries: feature runs, independent drafts the lead merges;
+  # analysis runs, each takes different capabilities.
   # A claude architect is a read-only peer: needs claude sandbox_enforced: true.
   architect:
     agent: claude
@@ -119,7 +121,8 @@ limits:
   architect_min_tasks: 4 # threshold for architect_mode: auto
   peer_timeout_seconds: 900
 
-spec: auto # auto (OpenSpec if present, else built-in) | openspec | builtin
+spec: auto # auto: the project's format, else OpenSpec if installed, else ask | openspec | builtin | project
+spec_dir: docs/specs # where built-in template specs are stored
 
 checks: [] # commands run in this order, for example:
 #  - npm test

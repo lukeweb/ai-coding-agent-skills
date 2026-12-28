@@ -29,9 +29,9 @@ lead.
 
 ## Secrets
 
-Peers start with no inherited environment, are denied secret files, provider keys and `/proc`, and cannot write
-outside their workspace. The runner refuses briefs and discards results that look like they hold a secret. The lead is
-not sandboxed by this skill: it keeps the rules in `roles/lead.md` itself, and a program it runs (for example a test that
+Peers start with no inherited environment, are denied secret files, provider keys and `/proc`, and cannot write outside
+their workspace. The runner refuses briefs and discards results that look like they hold a secret. The lead is not
+sandboxed by this skill: it keeps the rules in `roles/lead.md` itself, and a program it runs (for example a test that
 loads `.env`) can still read secrets, so keep real secrets out of the project for factory runs.
 
 ## Workspace

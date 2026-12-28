@@ -12,8 +12,9 @@ An empty `MODEL` passes no model, so the CLI uses its default. For an external a
 `transport: herdr`, run the call in the background; it prints `herdr pane: ID` at the end; close that pane with
 `herdr pane close ID` after reading the result.
 
-Task names (`TASK_TYPE-ROLE`): `spec-architect`, `design-review-reviewer`, `review-reviewer`, `review-ui-reviewer`,
-`review-security-reviewer`, `impl-implementer`, `fix-implementer`, `test-test-author`.
+Task names (`TASK_TYPE-ROLE`): `spec-architect`, `analysis-architect`, `spec-review-reviewer`,
+`design-review-reviewer`, `review-reviewer`, `review-ui-reviewer`, `review-security-reviewer`, `impl-implementer`,
+`fix-implementer`, `test-test-author`.
 
 ## Run directory
 

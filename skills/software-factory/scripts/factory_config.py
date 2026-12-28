@@ -49,7 +49,7 @@ PROVIDER = re.compile(r"[a-z0-9-]+")
 BASE_URL = re.compile(r"(https://[A-Za-z0-9.-]+|http://(127\.0\.0\.1|localhost))(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?")
 
 TOP_KEYS = {"profile", "transport", "architect_mode", "agents", "roles", "gates", "limits",
-            "spec", "checks", "ui_paths", "security_paths"}
+            "spec", "spec_dir", "checks", "ui_paths", "security_paths"}
 LIMIT_DEFAULTS = {"fix_rounds": 2, "question_rounds": 1, "architect_min_tasks": 4, "peer_timeout_seconds": 900}
 ROLE_KEYS = {"lead", "architect", "implementer", "reviewer", "test_author"}
 REVIEW_TYPES = ("code", "ui", "security")
@@ -110,8 +110,12 @@ class Config:
             value = d.get(key, [])
             if value is not None and not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
                 self.err(f"{key} must be a list of strings")
-        if d.get("spec", "auto") not in ("auto", "openspec", "builtin"):
-            self.err("spec must be auto, openspec or builtin")
+        if d.get("spec", "auto") not in ("auto", "openspec", "builtin", "project"):
+            self.err("spec must be auto, openspec, builtin or project")
+        spec_dir = d.get("spec_dir", "docs/specs")
+        if (not isinstance(spec_dir, str) or not spec_dir or spec_dir.startswith(("/", "~"))
+                or ".." in spec_dir.split("/")):
+            self.err("spec_dir must be a relative path inside the project")
 
     def _check_agents(self, agents):
         self.agents = {}

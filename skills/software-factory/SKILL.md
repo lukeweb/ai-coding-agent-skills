@@ -6,15 +6,17 @@ description: >
   (Claude Code, Codex, Antigravity, or external API models such as OpenRouter) and models in one config file; every
   role but the lead can have several agents.
   Peers run in the background or in visible Herdr panes, through the skill's own runner. The user approves the idea,
-  the spec and the final change. Use when the user asks for the software factory or for a feature to be built
-  spec-first through review. Not for small fixes, single questions or plain code review.
+  the spec and the final change. Also analyses an existing project: writes missing specs of its current behaviour and
+  a report of bugs, security and performance problems, missing features and proposals. Use when the user asks for the
+  software factory, for a feature to be built spec-first through review, or for such an analysis. Not for small
+  fixes, single questions or plain code review.
 ---
 
 # Software Factory
 
-> **Status: in development.** The configuration, the runner and adapters, and the lead and architect roles are ready.
-> The implementer, reviewer and test author role files are not written yet. Until they are, tell the user which part is
-> missing and do not start a run.
+> **Status: in development.** The configuration, the runner and adapters, and the lead, architect and implementer
+> roles are ready. The reviewer and test author role files are not written yet; feature and analysis runs both need
+> the reviewer. Until it is written, tell the user which part is missing and do not start a run.
 
 ## Requirements
 
@@ -39,14 +41,15 @@ agent may open. `scripts/factory_config.py validate` checks the config; `resolve
 | Role | Does | Access | Simple | Advanced | Several entries | File |
 | --- | --- | --- | --- | --- | --- | --- |
 | **Lead** | Judges the idea, talks to the user, owns spec, tasks and decisions, integrates, delivers | write | required | required | no | `roles/lead.md` |
-| **Architect** | Writes the spec (what) and the design (how) from the lead's brief | read | optional | optional | independent drafts | `roles/architect.md` |
-| **Implementer** | Code and its unit tests | write | required | required | tasks shared | to do |
+| **Architect** | Writes the spec (what) and the design (how) from the lead's brief; in an analysis run, specs of the current code and a findings report | read | optional | optional | feature: independent drafts; analysis: capabilities split | `roles/architect.md` |
+| **Implementer** | Code and its unit tests, following the project's standards | write | required | required | tasks shared | `roles/implementer.md` |
 | **Reviewer** | Independent review; can be split into code, UI and security | read | required | required | every non-author reviews | to do |
 | **Test author** | Acceptance tests from the spec, before the code | write | – | required | tasks shared | to do |
 
 Each role has one file under `references/roles/`, which is both its specification and its instructions. Without an
 architect, the lead reads `architect.md` too and does that work itself; with one, the lead only sends that file in the
-architect's brief. Read only the files for roles used in this run.
+architect's brief. The same holds for `implementer.md`: the lead reads it for tasks it implements itself and only sends
+it to a peer implementer. Read only the files for roles used in this run.
 
 ## Communication
 
@@ -71,8 +74,11 @@ Agents exchange work only through self-contained brief and result files, via `sc
 
 ## Stages
 
-Intake → idea check (**user decides**) → spec (**user approves**) → design and design review → build → check → review
-→ fix (at most `limits.fix_rounds`) → final approval (**user**) → deliver.
+Feature run: intake → idea check (**user decides**) → spec (**user approves**) → design and design review → build →
+check → review → fix (at most `limits.fix_rounds`) → final approval (**user**) → deliver.
+
+Analysis run: intake → capability map (**user chooses**) → specs of current behaviour and findings report → spec
+review → specs approved (**user**) → deliver the specs. No code changes.
 
 The lead stops and asks the user in the cases listed in `references/roles/lead.md`.
 
@@ -80,6 +86,8 @@ The lead stops and asks the user in the cases listed in `references/roles/lead.m
 
 - `references/handoff-protocol.md`, `references/adapters.md`: read before the first peer call.
 - `references/configuration.md`: only when setting up or changing `factory.yml`.
+- `references/libraries.md`: only when a task needs a new third-party library.
+- `references/analysis.md`: only for an analysis run, or a feature in an area without a spec.
 - `references/adapter-internals.md`: for maintainers, not needed during a run.
 - `assets/spec-template.md`: the built-in spec format.
 - `scripts/factory_config.py` (config check, role resolution), `scripts/check-staged.sh` (secret check before a

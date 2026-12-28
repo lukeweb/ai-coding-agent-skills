@@ -188,6 +188,12 @@ class Invalid(unittest.TestCase):
         cfg = config(roles__reviewer={"code": {"agent": "codex"}, "ui": {"agent": "claude"}})
         self.assertTrue(any("no independent ui reviewer for implementer claude" in e for e in cfg.errors), cfg.errors)
 
+    def test_spec_values_and_spec_dir(self):
+        self.assertEqual(config(spec="project", spec_dir="docs/specs").errors, [])
+        self.assertTrue(any("spec must be" in e for e in config(spec="markdown").errors))
+        for bad in ("/etc", "../specs", "docs/../../x", "~/specs"):
+            self.assertTrue(any("spec_dir" in e for e in config(spec_dir=bad).errors), bad)
+
     def test_transport_defaults_to_background(self):
         self.assertEqual(config(transport=DELETE).transport, "background")
 

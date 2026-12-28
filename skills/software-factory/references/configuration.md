@@ -23,9 +23,10 @@ file; the skill does not use other skills' configuration.
 | `architect_mode` | `disabled`, `enabled`, `auto` (when the lead estimates more than `limits.architect_min_tasks` tasks) | `disabled` |
 | `agents.<name>` | CLI agents: `sandbox_enforced` (bool), `models` (short names). External agents: see below | – |
 | `roles` | see below | – |
-| `gates` | `idea`, `spec`, `final`: true or false | all true |
+| `gates` | `idea` (in an analysis run: the capability map), `spec`, `final`: true or false | all true |
 | `limits` | `fix_rounds`, `question_rounds`, `architect_min_tasks`, `peer_timeout_seconds` | 2, 1, 4, 900 |
-| `spec` | `auto` (OpenSpec if present, else built-in), `openspec`, `builtin` | `auto` |
+| `spec` | `auto` (the format the project uses, else OpenSpec if installed, else ask the user), `openspec`, `builtin`, `project` (the project's own format) | `auto` |
+| `spec_dir` | relative path where built-in template specs are stored | `docs/specs` |
 | `checks` | commands run in order by the lead | `[]` |
 | `ui_paths`, `security_paths` | globs that trigger the UI and security reviews | `[]` |
 
@@ -36,7 +37,7 @@ A role entry is `{ agent: NAME, model: SHORT_NAME }`; `model` is optional.
 | Role | Required | Entries | Several entries mean |
 | --- | --- | --- | --- |
 | `lead` | yes | exactly one | – |
-| `architect` | when `architect_mode` is not `disabled` | one or a list | each drafts independently; the lead compares and merges |
+| `architect` | when `architect_mode` is not `disabled` | one or a list | feature run: each drafts independently, the lead compares and merges; analysis run: each analyses different capabilities |
 | `implementer` | yes (defaults to the lead) | one or a list | the lead shares tasks among them, one implementer per task |
 | `reviewer` | yes | one, a list, or split by type | each task is reviewed by every entry whose agent did not write it; the lead merges findings |
 | `test_author` | `advanced` only | one or a list | the lead shares tasks among them |
