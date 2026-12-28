@@ -1,0 +1,68 @@
+# Agent Adapters
+
+Read this before the first peer call. Always call `scripts/run-agent.sh`, never an adapter directly. How each adapter
+works, the full secret layers and adding an agent: `adapter-internals.md` (not needed during a run).
+
+## Transports
+
+`transport` in `factory.yml` selects the adapter set: `background` when the key is missing, `herdr` when it is set.
+Pass it to the runner as `TRANSPORT`.
+
+| Transport | Adapters | The peer runs | Requirements |
+| --- | --- | --- | --- |
+| `background` | `scripts/adapters/background/` | as a background process; the lead sees only the result | the agent CLIs, `python3`, GNU `timeout` (macOS: `gtimeout`) |
+| `herdr` | `scripts/adapters/herdr/` | in a new Herdr pane next to the lead, live | as above, plus the lead inside Herdr (`HERDR_ENV=1`, `HERDR_PANE_ID`), the `herdr` CLI, `ps`/`pkill` |
+
+With `herdr` outside Herdr, the runner fails; it never falls back to `background` silently.
+
+## What each agent can do
+
+| Agent | `read` | `write` |
+| --- | --- | --- |
+| `codex`, external with `engine: codex` | yes, permission profile | yes, in its own worktree only |
+| `claude` | yes, `Read`/`Grep`/`Glob` only | no |
+| `antigravity` | yes, needs the deny rules in its settings | no |
+| external with `engine: api` | text only: it cannot read files, so put the code or diff in the brief | no |
+
+A Codex peer cannot commit in its worktree; the lead takes its diff. A `claude` peer is the same agent as a `claude`
+lead.
+
+## Secrets
+
+Peers start with no inherited environment, are denied secret files, provider keys and `/proc`, and cannot write
+outside their workspace. The runner refuses briefs and discards results that look like they hold a secret. The lead is
+not sandboxed by this skill: it keeps the rules in `roles/lead.md` itself, and a program it runs (for example a test that
+loads `.env`) can still read secrets, so keep real secrets out of the project for factory runs.
+
+## Workspace
+
+- `read`: `WORKDIR` is the project root or a directory inside it.
+- `write`: `WORKDIR` must be a registered Git worktree directly inside `<project>/.agent-workflow/worktrees/`, never
+  the primary working tree. `.agent-workflow` must be gitignored.
+- One call at a time per workspace. A stale lock after a crash blocks calls until the lead checks that no process
+  runs and removes it.
+
+### Worktrees
+
+```sh
+git check-ignore -q .agent-workflow   # must succeed first; otherwise ask the user to add it to .gitignore
+git worktree add .agent-workflow/worktrees/NAME -b BRANCH BASE_COMMIT
+```
+
+`NAME` is the branch with `/` replaced by `-`. Worktrees see committed files only. Record each worktree and branch in
+`state.md`. Before the final report, check it with `git -C WORKTREE status --short` and remove it with
+`git worktree remove`. Delete a branch only when the user asks, after checking it is merged.
+
+## Herdr panes
+
+1. The adapter checks the Herdr server and the lead's pane, then splits the lead's pane (right if both halves keep
+   80 columns, else down if both keep 12 rows, else it refuses). The pane is named `AGENT · MODE · TASK`; focus stays
+   with the lead.
+2. The peer runs in that pane under the same environment allowlist; `HERDR_*` variables never reach the peer.
+3. On failure, timeout or interrupt, the last 40 pane lines are shown to the lead with secrets redacted.
+4. The runner prints `herdr pane: ID` at the end. The pane stays open; the lead closes it with
+   `herdr pane close ID` after reading the result, before the final report.
+
+Rules: never type into a peer's pane; use only the pane commands above; never run `herdr server stop`, close
+workspaces or tabs, or use `--machine`. Pane output may stay in Herdr's scrollback, so treat it as visible on screen.
+

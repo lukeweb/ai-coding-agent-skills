@@ -1,0 +1,86 @@
+---
+name: software-factory
+description: >
+  Takes one feature request through fixed stages (idea check, spec, design, build, check, review, fix, delivery) to a
+  reviewed change ready to commit. Roles (lead, architect, implementer, reviewer, test author) are assigned to agents
+  (Claude Code, Codex, Antigravity, or external API models such as OpenRouter) and models in one config file; every
+  role but the lead can have several agents.
+  Peers run in the background or in visible Herdr panes, through the skill's own runner. The user approves the idea,
+  the spec and the final change. Use when the user asks for the software factory or for a feature to be built
+  spec-first through review. Not for small fixes, single questions or plain code review.
+---
+
+# Software Factory
+
+> **Status: in development.** The configuration, the runner and adapters, and the lead and architect roles are ready.
+> The implementer, reviewer and test author role files are not written yet. Until they are, tell the user which part is
+> missing and do not start a run.
+
+## Requirements
+
+`python3` with PyYAML, Git, GNU `timeout` (macOS: `gtimeout`), and the CLIs of the configured agents. For
+`transport: herdr`: the lead must run inside a Herdr pane (`HERDR_ENV=1`, `HERDR_PANE_ID`) with the `herdr` CLI. The
+skill is self-contained; other skills are used only when installed (see *Skills*).
+
+## Start
+
+1. Read `references/roles/lead.md`: you are the lead, and it holds your steps.
+2. Validate the configuration (`python3 scripts/factory_config.py validate`).
+3. Before the first peer call, read `references/handoff-protocol.md` and `references/adapters.md`.
+
+## Configuration
+
+`.agent-workflow/factory.yml` (proposal: `assets/factory.example.yml`; keys in `references/configuration.md`) assigns
+agents and models to roles. External API agents keep their keys only in `.agent-workflow/factory.secrets.yml`, which no
+agent may open. `scripts/factory_config.py validate` checks the config; `resolve ROLE [N]` gives the values for a call.
+
+## Roles
+
+| Role | Does | Access | Simple | Advanced | Several entries | File |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Lead** | Judges the idea, talks to the user, owns spec, tasks and decisions, integrates, delivers | write | required | required | no | `roles/lead.md` |
+| **Architect** | Writes the spec (what) and the design (how) from the lead's brief | read | optional | optional | independent drafts | `roles/architect.md` |
+| **Implementer** | Code and its unit tests | write | required | required | tasks shared | to do |
+| **Reviewer** | Independent review; can be split into code, UI and security | read | required | required | every non-author reviews | to do |
+| **Test author** | Acceptance tests from the spec, before the code | write | – | required | tasks shared | to do |
+
+Each role has one file under `references/roles/`, which is both its specification and its instructions. Without an
+architect, the lead reads `architect.md` too and does that work itself; with one, the lead only sends that file in the
+architect's brief. Read only the files for roles used in this run.
+
+## Communication
+
+Agents exchange work only through self-contained brief and result files, via `scripts/run-agent.sh`
+(`references/handoff-protocol.md`). Every agent uses installed skills that fit its task, within its brief.
+
+## Rules
+
+- Only the lead talks to the user and decides.
+- No agent reviews its own work, judged by agent: a `claude` peer is the same agent as a `claude` lead. If no
+  independent reviewer is available, stop and ask the user.
+- A required role without an agent stops the run; never substitute silently.
+- The lead runs tests, lint and build; only real exit codes count.
+- The user approves the idea, the spec and the final change (`gates`). A spec changed after approval needs approval
+  again.
+- No agent opens, prints or copies secret files (`.env`, keys, credentials) or environment variables. For peers this
+  is enforced (`references/adapters.md`, *Secrets*): no inherited environment, `/proc` and secret files denied, no
+  writes outside the workspace. The lead keeps the rule itself. Never put secrets in briefs; the runner refuses briefs
+  and discards results that look like they contain one. Before every commit, `scripts/check-staged.sh` must pass.
+- Peers never write to the primary working tree; writing peers work in worktrees in `.agent-workflow/worktrees/`.
+- Commit only after final approval; push only after separate approval.
+
+## Stages
+
+Intake → idea check (**user decides**) → spec (**user approves**) → design and design review → build → check → review
+→ fix (at most `limits.fix_rounds`) → final approval (**user**) → deliver.
+
+The lead stops and asks the user in the cases listed in `references/roles/lead.md`.
+
+## References
+
+- `references/handoff-protocol.md`, `references/adapters.md`: read before the first peer call.
+- `references/configuration.md`: only when setting up or changing `factory.yml`.
+- `references/adapter-internals.md`: for maintainers, not needed during a run.
+- `assets/spec-template.md`: the built-in spec format.
+- `scripts/factory_config.py` (config check, role resolution), `scripts/check-staged.sh` (secret check before a
+  commit), `scripts/run-agent.sh` with `scripts/adapters/` and `scripts/lib/`; tests in `scripts/test_*.py`.

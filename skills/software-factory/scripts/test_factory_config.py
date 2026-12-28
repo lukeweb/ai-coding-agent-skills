@@ -1,0 +1,203 @@
+"""Tests for factory_config.py. Run: python3 -m unittest discover -s scripts -p 'test_*.py'"""
+
+import copy
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import factory_config as fc  # noqa: E402
+
+BASE = {
+    "profile": "simple",
+    "transport": "background",
+    "agents": {
+        "claude": {"sandbox_enforced": False, "models": ["opus-5.6", "sonnet-5.5"]},
+        "codex": {"sandbox_enforced": True, "models": []},
+        "antigravity": {"sandbox_enforced": True, "models": ["hydrogen-high"]},
+    },
+    "roles": {
+        "lead": {"agent": "claude", "model": "opus-5.6"},
+        "implementer": {"agent": "claude"},
+        "reviewer": {"agent": "codex", "model": None},
+    },
+}
+
+
+def config(**changes):
+    data = copy.deepcopy(BASE)
+    for path, value in changes.items():
+        node = data
+        keys = path.split("__")
+        for key in keys[:-1]:
+            node = node[key]
+        if value is DELETE:
+            del node[keys[-1]]
+        else:
+            node[keys[-1]] = value
+    return fc.Config(data)
+
+
+DELETE = object()
+
+
+class Valid(unittest.TestCase):
+    def test_base_is_valid(self):
+        cfg = config()
+        self.assertEqual(cfg.errors, [])
+
+    def test_example_file_is_valid(self):
+        import yaml
+        here = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(here, "..", "assets", "factory.example.yml"), encoding="utf-8") as f:
+            cfg = fc.Config(yaml.safe_load(f))
+        self.assertEqual(cfg.errors, [])
+
+    def test_empty_model_forms_pass_no_model(self):
+        for empty in (None, ""):
+            cfg = config(roles__reviewer={"agent": "codex", "model": empty})
+            self.assertEqual(cfg.resolve("reviewer", 1)[:4], ("codex", "", "background", 900))
+        cfg = config(roles__reviewer={"agent": "codex"})
+        self.assertEqual(cfg.resolve("reviewer", 1)[1], "")
+
+    def test_short_name_resolves_to_cli_id(self):
+        cfg = config(roles__reviewer={"agent": "antigravity", "model": "hydrogen-high"})
+        self.assertEqual(cfg.resolve("reviewer", 1)[:3], ("antigravity", "gemini-4-hydrogen-high", "background"))
+
+    def test_lists_and_split_reviewer(self):
+        cfg = config(roles__reviewer={
+            "code": [{"agent": "codex"}, {"agent": "antigravity", "model": "hydrogen-high"}],
+            "security": {"agent": "codex"},
+        })
+        self.assertEqual(cfg.errors, [])
+        self.assertEqual(cfg.resolve("reviewer.code", 2)[0], "antigravity")
+        with self.assertRaises(KeyError):
+            cfg.resolve("reviewer.code", 3)
+
+    def test_implementer_defaults_to_lead(self):
+        cfg = config(roles__implementer=DELETE)
+        self.assertEqual(cfg.entries["implementer"], [("claude", "opus-5.6")])
+
+
+EXTERNAL = {"type": "external", "engine": "codex", "provider": "openrouter",
+            "base_url": "https://openrouter.ai/api/v1", "sandbox_enforced": True, "models": ["qwen/qwen3-coder"]}
+
+
+class External(unittest.TestCase):
+    def test_external_reviewer_resolves_engine_and_provider(self):
+        cfg = config(agents__ext=dict(EXTERNAL), roles__reviewer={"agent": "ext", "model": "qwen/qwen3-coder"})
+        self.assertEqual(cfg.errors, [])
+        agent, model, transport, timeout, extra = cfg.resolve("reviewer", 1)
+        self.assertEqual((agent, model), ("ext", "qwen/qwen3-coder"))
+        self.assertEqual(extra, {"engine": "codex", "provider": "openrouter",
+                                 "base_url": "https://openrouter.ai/api/v1", "wire_api": "responses"})
+
+    def test_external_codex_can_implement_but_api_cannot(self):
+        cfg = config(agents__ext=dict(EXTERNAL), roles__implementer={"agent": "ext", "model": "qwen/qwen3-coder"})
+        self.assertEqual(cfg.errors, [])
+        api = dict(EXTERNAL, engine="api")
+        cfg = config(agents__ext=api, roles__implementer={"agent": "ext", "model": "qwen/qwen3-coder"})
+        self.assertTrue(any("cannot write" in e for e in cfg.errors), cfg.errors)
+
+    def test_external_needs_model_and_no_key_in_config(self):
+        cfg = config(agents__ext=dict(EXTERNAL), roles__reviewer={"agent": "ext"})
+        self.assertTrue(any("needs a model" in e for e in cfg.errors), cfg.errors)
+        cfg = config(agents__ext=dict(EXTERNAL, api_key="x"))
+        self.assertTrue(any("never put api_key" in e for e in cfg.errors), cfg.errors)
+
+    def test_bad_external_fields(self):
+        cfg = config(agents__ext=dict(EXTERNAL, engine="shell", base_url="http://example.com", provider="Open Router"))
+        for text in ("engine must be", "base_url must be", "provider must use"):
+            self.assertTrue(any(text in e for e in cfg.errors), (text, cfg.errors))
+
+    def test_lead_cannot_be_external(self):
+        cfg = config(agents__ext=dict(EXTERNAL), roles__lead={"agent": "ext", "model": "qwen/qwen3-coder"})
+        self.assertTrue(any("roles.lead must be the CLI agent" in e for e in cfg.errors), cfg.errors)
+
+    def test_missing_key_is_an_error_without_the_value(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "factory.secrets.yml")
+            data = copy.deepcopy(BASE)
+            data["agents"]["ext"] = dict(EXTERNAL)
+            data["roles"]["reviewer"] = {"agent": "ext", "model": "qwen/qwen3-coder"}
+            cfg = fc.Config(copy.deepcopy(data), path)
+            self.assertTrue(any("secrets file not found" in e for e in cfg.errors), cfg.errors)
+            with open(path, "w") as f:
+                f.write('providers:\n  openrouter:\n    api_key: "fake-test-key-123"\n')
+            os.chmod(path, 0o644)
+            cfg = fc.Config(copy.deepcopy(data), path)
+            self.assertTrue(any("must be private" in e for e in cfg.errors), cfg.errors)
+            os.chmod(path, 0o600)
+            cfg = fc.Config(copy.deepcopy(data), path)
+            self.assertEqual(cfg.errors, [])
+            self.assertFalse(any("fake-test-key" in m for m in cfg.errors + cfg.warnings))
+
+
+class Invalid(unittest.TestCase):
+    def assertError(self, cfg, text):
+        self.assertTrue(any(text in e for e in cfg.errors), cfg.errors)
+
+    def test_model_not_in_agent_list(self):
+        self.assertError(config(roles__lead={"agent": "claude", "model": "haiku-5.5"}), "not in agents.claude.models")
+
+    def test_unknown_model_name(self):
+        self.assertError(config(agents__codex={"sandbox_enforced": True, "models": ["gpt-x"]}), "unknown model")
+
+    def test_lead_cannot_be_a_list(self):
+        self.assertError(config(roles__lead=[{"agent": "claude"}]), "single entry")
+
+    def test_reviewer_required(self):
+        self.assertError(config(roles__reviewer=DELETE), "roles.reviewer is required")
+
+    def test_split_reviewer_needs_code(self):
+        self.assertError(config(roles__reviewer={"ui": {"agent": "codex"}}), "needs roles.reviewer.code")
+
+    def test_no_self_review(self):
+        cfg = config(agents__claude={"sandbox_enforced": True, "models": ["opus-5.6"]}, roles__reviewer={"agent": "claude"})
+        self.assertError(cfg, "no independent code reviewer")
+
+    def test_peer_needs_sandbox(self):
+        cfg = config(agents__codex={"sandbox_enforced": False, "models": []})
+        self.assertError(cfg, "sandbox_enforced is not true")
+
+    def test_write_peer_must_support_write(self):
+        cfg = config(roles__implementer={"agent": "antigravity"})
+        self.assertError(cfg, "cannot write as a peer")
+
+    def test_architect_required_when_enabled(self):
+        self.assertError(config(architect_mode="enabled"), "roles.architect is missing")
+
+    def test_advanced_needs_independent_test_author(self):
+        self.assertError(config(profile="advanced"), "needs roles.test_author")
+        cfg = config(profile="advanced", roles__implementer={"agent": "codex"}, roles__test_author={"agent": "codex"},
+                     roles__reviewer={"agent": "antigravity"})
+        self.assertError(cfg, "test_author must include an agent other than implementer codex")
+
+    def test_malformed_values_are_errors_not_crashes(self):
+        self.assertError(config(agents__codex={"sandbox_enforced": True, "models": [["x"]]}), "is not a model name")
+        self.assertError(config(roles__reviewer={"agent": ["codex"]}), "agent must be a name")
+        self.assertError(config(roles__reviewer={"agent": "codex", "model": ["x"]}), "model must be a short name")
+
+    def test_timeout_default_and_override(self):
+        self.assertEqual(config().resolve("reviewer", 1)[3], 900)
+        self.assertEqual(config(limits={"peer_timeout_seconds": 300}).resolve("reviewer", 1)[3], 300)
+        self.assertError(config(limits={"peer_timeout_seconds": 0}), "from 1 to 86400")
+
+    def test_split_ui_reviewer_must_be_independent(self):
+        cfg = config(roles__reviewer={"code": {"agent": "codex"}, "ui": {"agent": "claude"}})
+        self.assertTrue(any("no independent ui reviewer for implementer claude" in e for e in cfg.errors), cfg.errors)
+
+    def test_transport_defaults_to_background(self):
+        self.assertEqual(config(transport=DELETE).transport, "background")
+
+    def test_unknown_cli_agent(self):
+        cfg = config(agents__mystery={"models": []})
+        self.assertTrue(any("unknown CLI agent" in e for e in cfg.errors), cfg.errors)
+
+    def test_bad_transport(self):
+        self.assertError(config(transport="panes"), "transport must be one of")
+
+
+if __name__ == "__main__":
+    unittest.main()

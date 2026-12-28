@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Visible Claude adapter: same read-only permissions as ../background/claude.sh, but runs in a new Herdr
+# pane next to the lead and streams progress there. Usage: claude.sh MODE BRIEF RESULT
+# WORKDIR is required. Needs HERDR_ENV/HERDR_PANE_ID, which run-agent.sh passes to the adapter (not to the peer).
+# MODEL (optional): CLI model id; empty = the CLI's own default, no model flag is passed.
+set -u
+
+[ "$#" -eq 3 ] || { echo "usage: claude.sh MODE BRIEF RESULT" >&2; exit 2; }
+mode=$1
+brief=$2
+result=$3
+
+case "$mode" in
+  read)
+    permission_mode=plan
+    tools=(--restricted --tools "Read,Grep,Glob" --disallowedTools "mcp__*")
+    ;;
+  write)
+    echo "Claude write mode is disabled: acceptEdits does not confine writes to WORKDIR" >&2
+    exit 3
+    ;;
+  *) echo "unknown mode: $mode" >&2; exit 2 ;;
+esac
+
+[ -n "${WORKDIR:-}" ] && [ -d "$WORKDIR" ] || {
+  echo "WORKDIR missing or invalid" >&2
+  exit 2
+}
+[ -s "$brief" ] || { echo "brief missing or empty: $brief" >&2; exit 2; }
+command -v claude >/dev/null 2>&1 || { echo "claude CLI not found in PATH" >&2; exit 3; }
+
+lib_dir="$(cd "$(dirname "$0")" && pwd -P)/../../lib"
+# shellcheck source=../../lib/herdr-pane.sh
+. "$lib_dir/herdr-pane.sh"
+herdr_require_env
+
+# stream-json lets the pane show tool calls live; the filter writes only the final answer to RESULT.
+# Deny rules for secret files and agent credentials (lib/secret_paths.py); --restricted alone
+# would still let the peer read a .env inside the workspace.
+command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 3; }
+settings=$(python3 -I "$(cd "$(dirname "$0")" && pwd -P)/../../lib/secret_paths.py" claude-settings) ||
+  { echo "cannot build the Claude deny settings" >&2; exit 3; }
+model_args=()
+[ -z "${MODEL:-}" ] || model_args=(--model "$MODEL")
+peer_cmd=(claude
+  -p
+  ${model_args[@]+"${model_args[@]}"}
+  --permission-mode "$permission_mode"
+  --settings "$settings"
+  --output-format stream-json
+  --verbose
+  "${tools[@]}")
+peer_filter=(python3 -I "$lib_dir/claude-stream.py" "$result")
+
+name=$(basename "$brief" .md)
+herdr_run_visible "claude · $mode · $name" "$brief"

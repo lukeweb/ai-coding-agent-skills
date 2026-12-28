@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+"""Validate .agent-workflow/factory.yml and resolve roles to agents, models and transport.
+
+Usage:
+  factory_config.py validate [CONFIG]
+      Exit 0 and print a role summary when valid; exit 1 with every error otherwise.
+      Warnings (unknown keys, ignored models) go to stderr and do not fail.
+  factory_config.py resolve ROLE [N] [CONFIG]
+      Print `agent=A model=M transport=T timeout=S engine=E provider=P base_url=U wire_api=W` for entry N
+      (1-based, default 1) of ROLE. engine is cli for claude/codex/antigravity; codex or api for an external agent,
+      whose key the runner reads from factory.secrets.yml next to CONFIG.
+      ROLE is lead, architect, implementer, test_author, reviewer, or reviewer.code / .ui / .security.
+      model is the CLI model id, or empty: then pass no MODEL and the CLI uses its own default.
+      timeout is limits.peer_timeout_seconds, or its default.
+
+CONFIG defaults to .agent-workflow/factory.yml in the current directory. Needs PyYAML.
+"""
+
+import importlib.util
+import os
+import re
+import sys
+
+# Short model names per agent, mapped to the id passed to the CLI. Only models the
+# maintainer's subscriptions include; add a row here to allow another model.
+MODELS = {
+    "claude": {
+        "opus-5.6": "claude-opus-5-6",
+        "sonnet-5.5": "claude-sonnet-5-5",
+        "haiku-5.5": "claude-haiku-5-5",
+    },
+    # codex: none; the user's Codex plan uses the CLI's default model.
+    "codex": {},
+    "antigravity": {
+        "helium-low": "gemini-helium-low",
+        "helium-medium": "gemini-helium-medium",
+        "helium-high": "gemini-helium-high",
+        "helium-xhigh": "gemini-helium-xhigh",
+        "hydrogen-low": "gemini-4-hydrogen-low",
+        "hydrogen-medium": "gemini-4-hydrogen-medium",
+        "hydrogen-high": "gemini-4-hydrogen-high",
+        "hydrogen-xhigh": "gemini-4-hydrogen-xhigh",
+    },
+}
+# Peers whose adapter supports write mode in an isolated worktree (external agents: engine codex).
+WRITE_CAPABLE = {"codex"}
+MODEL_ID = re.compile(r"[A-Za-z0-9._:/-]+")
+PROVIDER = re.compile(r"[a-z0-9-]+")
+BASE_URL = re.compile(r"(https://[A-Za-z0-9.-]+|http://(127\.0\.0\.1|localhost))(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?")
+
+TOP_KEYS = {"profile", "transport", "architect_mode", "agents", "roles", "gates", "limits",
+            "spec", "checks", "ui_paths", "security_paths"}
+LIMIT_DEFAULTS = {"fix_rounds": 2, "question_rounds": 1, "architect_min_tasks": 4, "peer_timeout_seconds": 900}
+ROLE_KEYS = {"lead", "architect", "implementer", "reviewer", "test_author"}
+REVIEW_TYPES = ("code", "ui", "security")
+WRITE_ROLES = {"implementer", "test_author"}
+SCRIPTS = os.path.dirname(os.path.abspath(__file__))
+
+
+class Config:
+    def __init__(self, data, secrets=None):
+        """secrets: path of factory.secrets.yml to check external keys against; None skips that check."""
+        self.errors, self.warnings = [], []
+        self.secrets = secrets
+        self.data = data if isinstance(data, dict) else {}
+        if not isinstance(data, dict):
+            self.errors.append("the file must be a YAML mapping")
+            return
+        self.entries = {}  # role key -> list of (agent, short model or None)
+        self._check()
+
+    def err(self, msg):
+        self.errors.append(msg)
+
+    def _choice(self, key, allowed, default):
+        value = self.data.get(key, default)
+        if value not in allowed:
+            self.err(f"{key} must be one of {', '.join(allowed)} (got {value!r})")
+        return value
+
+    def _check(self):
+        d = self.data
+        for key in sorted(set(d) - TOP_KEYS):
+            self.warnings.append(f"unknown top-level key: {key}")
+        self.profile = self._choice("profile", ("simple", "advanced"), "simple")
+        self.transport = self._choice("transport", ("background", "herdr"), "background")
+        self.architect_mode = self._choice("architect_mode", ("disabled", "enabled", "auto"), "disabled")
+        self._check_agents(d.get("agents"))
+        self._check_roles(d.get("roles"))
+        for key in ("gates", "limits"):
+            value = d.get(key, {})
+            if not isinstance(value, dict):
+                self.err(f"{key} must be a mapping")
+        for name, value in (d.get("gates") or {}).items() if isinstance(d.get("gates"), dict) else ():
+            if name not in ("idea", "spec", "final"):
+                self.warnings.append(f"unknown gate: {name}")
+            elif not isinstance(value, bool):
+                self.err(f"gates.{name} must be true or false")
+        self.limits = dict(LIMIT_DEFAULTS)
+        for name, value in (d.get("limits") or {}).items() if isinstance(d.get("limits"), dict) else ():
+            if name not in LIMIT_DEFAULTS:
+                self.warnings.append(f"unknown limit: {name}")
+            elif not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                self.err(f"limits.{name} must be a non-negative integer")
+            else:
+                self.limits[name] = value
+        if not 1 <= self.limits["peer_timeout_seconds"] <= 86400:
+            self.err("limits.peer_timeout_seconds must be from 1 to 86400")
+        for key in ("checks", "ui_paths", "security_paths"):
+            value = d.get(key, [])
+            if value is not None and not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
+                self.err(f"{key} must be a list of strings")
+        if d.get("spec", "auto") not in ("auto", "openspec", "builtin"):
+            self.err("spec must be auto, openspec or builtin")
+
+    def _check_agents(self, agents):
+        self.agents = {}
+        if not isinstance(agents, dict) or not agents:
+            self.err("agents must be a non-empty mapping")
+            return
+        for name, conf in agents.items():
+            if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]+", name):
+                self.err(f"invalid agent name: {name!r}")
+                continue
+            conf = conf if conf is not None else {}
+            if not isinstance(conf, dict):
+                self.err(f"agents.{name} must be a mapping")
+                continue
+            kind = conf.get("type", "cli")
+            if kind == "external":
+                self._check_external(name, conf)
+                continue
+            if kind != "cli":
+                self.err(f"agents.{name}.type must be cli or external")
+                continue
+            if name not in MODELS:
+                self.err(f"agents.{name}: unknown CLI agent; use {', '.join(MODELS)}, or type: external")
+                continue
+            for key in sorted(set(conf) - {"type", "sandbox_enforced", "models"}):
+                self.warnings.append(f"unknown key agents.{name}.{key}")
+            sandbox = conf.get("sandbox_enforced", False)
+            if not isinstance(sandbox, bool):
+                self.err(f"agents.{name}.sandbox_enforced must be true or false")
+            models = conf.get("models") or []
+            if not isinstance(models, list):
+                self.err(f"agents.{name}.models must be a list")
+                models = []
+            known = MODELS.get(name, {})
+            for m in models:
+                if not isinstance(m, str):
+                    self.err(f"agents.{name}.models: {m!r} is not a model name")
+                elif m not in known:
+                    self.err(f"agents.{name}.models: unknown model {m!r}; known: {', '.join(known) or 'none'}")
+            self.agents[name] = {"engine": "cli", "sandbox": sandbox is True,
+                                 "models": [m for m in models if isinstance(m, str) and m in known]}
+
+    def _check_external(self, name, conf):
+        """An external agent: a provider (for example OpenRouter) run by the Codex CLI or by a text-only API call."""
+        for key in sorted(set(conf) - {"type", "engine", "provider", "base_url", "wire_api", "models",
+                                       "sandbox_enforced", "api_key"}):
+            self.warnings.append(f"unknown key agents.{name}.{key}")
+        if "api_key" in conf:
+            self.err(f"agents.{name}: never put api_key in factory.yml; it belongs in factory.secrets.yml")
+        engine = conf.get("engine")
+        if engine not in ("codex", "api"):
+            self.err(f"agents.{name}.engine must be codex (agent with tools) or api (text only)")
+        provider = conf.get("provider")
+        if not isinstance(provider, str) or not PROVIDER.fullmatch(provider):
+            self.err(f"agents.{name}.provider must use lowercase letters, digits and hyphens")
+        base_url = conf.get("base_url")
+        if not isinstance(base_url, str) or not BASE_URL.fullmatch(base_url):
+            self.err(f"agents.{name}.base_url must be an https:// URL (http:// only for localhost)")
+        wire_api = conf.get("wire_api", "responses")
+        if wire_api not in ("responses", "chat"):
+            self.err(f"agents.{name}.wire_api must be responses or chat")
+        models = conf.get("models") or []
+        if not isinstance(models, list) or not models:
+            self.err(f"agents.{name}.models must list the provider's model ids")
+            models = []
+        for m in models:
+            if not isinstance(m, str) or not MODEL_ID.fullmatch(m):
+                self.err(f"agents.{name}.models: {m!r} is not a valid model id")
+        sandbox = conf.get("sandbox_enforced", False)
+        if not isinstance(sandbox, bool):
+            self.err(f"agents.{name}.sandbox_enforced must be true or false")
+        # A text-only API agent has no file or command access, so it needs no sandbox declaration.
+        self.agents[name] = {"engine": engine, "provider": provider, "base_url": base_url, "wire_api": wire_api,
+                             "sandbox": sandbox is True or engine == "api",
+                             "models": [m for m in models if isinstance(m, str) and MODEL_ID.fullmatch(m)]}
+
+    def _entries(self, key, value, multiple=True):
+        """Normalise one entry or a list of entries to [(agent, model)]."""
+        items = value if isinstance(value, list) else [value]
+        if isinstance(value, list) and not multiple:
+            self.err(f"roles.{key} must be a single entry, not a list")
+            return []
+        if not items:
+            self.err(f"roles.{key} is an empty list")
+        out = []
+        for i, item in enumerate(items, 1):
+            where = f"roles.{key}" + (f"[{i}]" if isinstance(value, list) else "")
+            if not isinstance(item, dict) or "agent" not in item:
+                self.err(f"{where} must be a mapping with an agent")
+                continue
+            for extra in sorted(set(item) - {"agent", "model"}):
+                self.warnings.append(f"unknown key {where}.{extra}")
+            agent, model = item["agent"], item.get("model")
+            if model == "":
+                model = None
+            if not isinstance(agent, str):
+                self.err(f"{where}: agent must be a name")
+                continue
+            if model is not None and not isinstance(model, str):
+                self.err(f"{where}: model must be a short name or empty")
+                continue
+            if agent not in self.agents:
+                self.err(f"{where}: agent {agent!r} is not defined under agents")
+            elif model is not None and model not in self.agents[agent]["models"]:
+                self.err(f"{where}: model {model!r} is not in agents.{agent}.models")
+            elif model is None and self.agents[agent]["engine"] != "cli":
+                self.err(f"{where}: external agent {agent} needs a model")
+            out.append((agent, model))
+        return out
+
+    def _check_roles(self, roles):
+        if not isinstance(roles, dict):
+            self.err("roles must be a mapping")
+            return
+        for key in sorted(set(roles) - ROLE_KEYS):
+            self.warnings.append(f"unknown role: {key}")
+        if roles.get("lead") is None:
+            self.err("roles.lead is required")
+            return
+        lead = self._entries("lead", roles["lead"], multiple=False)
+        if not lead:
+            return
+        self.entries["lead"] = lead
+        self.lead_agent = lead[0][0]
+        if self.agents.get(self.lead_agent, {}).get("engine", "cli") != "cli":
+            self.err("roles.lead must be the CLI agent running this skill, not an external agent")
+        self.entries["implementer"] = (self._entries("implementer", roles["implementer"])
+                                       if roles.get("implementer") is not None else list(lead))
+        if self.architect_mode != "disabled":
+            if roles.get("architect") is None:
+                self.err(f"architect_mode is {self.architect_mode} but roles.architect is missing")
+            else:
+                self.entries["architect"] = self._entries("architect", roles["architect"])
+        if self.profile == "advanced":
+            if roles.get("test_author") is None:
+                self.err("the advanced profile needs roles.test_author")
+            else:
+                self.entries["test_author"] = self._entries("test_author", roles["test_author"])
+        reviewer = roles.get("reviewer")
+        if reviewer is None:
+            self.err("roles.reviewer is required")
+        elif isinstance(reviewer, dict) and "agent" not in reviewer:
+            for t in sorted(set(reviewer) - set(REVIEW_TYPES)):
+                self.err(f"unknown review type roles.reviewer.{t}; use {', '.join(REVIEW_TYPES)}")
+            if "code" not in reviewer:
+                self.err("a split reviewer needs roles.reviewer.code")
+            for t in REVIEW_TYPES:
+                if reviewer.get(t) is not None:
+                    self.entries[f"reviewer.{t}"] = self._entries(f"reviewer.{t}", reviewer[t])
+        else:
+            self.entries["reviewer"] = self._entries("reviewer", reviewer)
+        if not self.errors:
+            self._check_peers()
+            self._check_independence()
+
+    def _check_peers(self):
+        lead_model = self.entries["lead"][0][1]
+        for key, entries in self.entries.items():
+            if key == "lead":
+                continue
+            role = key.split(".")[0]
+            for agent, model in entries:
+                if agent == self.lead_agent and role in WRITE_ROLES:
+                    if model is not None and model != lead_model:
+                        self.warnings.append(f"roles.{key}: {agent} is the lead, so it works on the lead's "
+                                             f"model; model {model!r} is ignored")
+                    continue
+                info = self.agents[agent]
+                if role in WRITE_ROLES and not (agent in WRITE_CAPABLE or info["engine"] == "codex"):
+                    self.err(f"roles.{key}: {agent} cannot write as a peer; use the lead's agent or "
+                             f"{', '.join(sorted(WRITE_CAPABLE))}")
+                if not self.agents[agent]["sandbox"]:
+                    self.err(f"roles.{key}: {agent} runs as a peer but agents.{agent}.sandbox_enforced is not true")
+                adapter = f"{agent}.sh" if info["engine"] == "cli" else f"external-{info['engine']}.sh"
+                if not os.access(os.path.join(SCRIPTS, "adapters", self.transport, adapter), os.X_OK):
+                    self.err(f"roles.{key}: no {self.transport} adapter for {agent}")
+                if info["engine"] != "cli" and self.secrets is not None:
+                    self._check_key(agent, info["provider"])
+
+    def _check_key(self, agent, provider):
+        """Check that the secrets file holds a key for PROVIDER, without reading the key into any output."""
+        if provider in getattr(self, "_keys_checked", set()):
+            return
+        self._keys_checked = getattr(self, "_keys_checked", set()) | {provider}
+        here = os.path.join(SCRIPTS, "lib", "provider_key.py")
+        spec = importlib.util.spec_from_file_location("provider_key", here)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        try:
+            module.load(self.secrets, provider)
+        except module.KeyError_ as e:
+            self.err(f"agent {agent}: {e}")
+
+    def _check_independence(self):
+        code_reviewers = {a for a, _ in self.entries.get("reviewer", self.entries.get("reviewer.code", []))}
+        for agent, _ in self.entries["implementer"]:
+            if not code_reviewers - {agent}:
+                self.err(f"no independent code reviewer for implementer {agent}; add a reviewer with another agent")
+            for kind in ("ui", "security"):
+                typed = {a for a, _ in self.entries.get(f"reviewer.{kind}", [])}
+                if typed and not typed - {agent}:
+                    self.err(f"no independent {kind} reviewer for implementer {agent}; add one with another agent")
+        designers = {a for a, _ in self.entries.get("architect", [])} or {self.lead_agent}
+        if self.architect_mode == "auto":
+            designers.add(self.lead_agent)
+        for agent in designers:
+            if not code_reviewers - {agent}:
+                self.err(f"no independent design reviewer for {agent}; add a reviewer with another agent")
+        if "test_author" in self.entries:
+            authors = {a for a, _ in self.entries["test_author"]}
+            for agent, _ in self.entries["implementer"]:
+                if not authors - {agent}:
+                    self.err(f"test_author must include an agent other than implementer {agent}")
+
+    def resolve(self, key, n):
+        if key not in self.entries:
+            raise KeyError(f"role {key} is not configured")
+        entries = self.entries[key]
+        if not 1 <= n <= len(entries):
+            raise KeyError(f"role {key} has {len(entries)} entr{'y' if len(entries) == 1 else 'ies'}")
+        agent, model = entries[n - 1]
+        info = self.agents[agent]
+        if info["engine"] == "cli":
+            model_id = MODELS[agent][model] if model else ""
+            extra = {"engine": "cli", "provider": "", "base_url": "", "wire_api": ""}
+        else:
+            model_id = model
+            extra = {k: info[k] for k in ("engine", "provider", "base_url", "wire_api")}
+            if info["engine"] == "api":
+                extra["wire_api"] = ""
+        return agent, model_id, self.transport, self.limits["peer_timeout_seconds"], extra
+
+
+def load(path):
+    try:
+        import yaml
+    except ImportError:
+        sys.exit("PyYAML is required: pip install pyyaml")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return Config(yaml.safe_load(f), os.path.join(os.path.dirname(os.path.abspath(path)), "factory.secrets.yml"))
+    except (OSError, yaml.YAMLError) as e:
+        sys.exit(f"cannot read {path}: {e}")
+
+
+def main(argv):
+    if len(argv) < 2 or argv[1] not in ("validate", "resolve"):
+        sys.exit(__doc__)
+    default = os.path.join(".agent-workflow", "factory.yml")
+    if argv[1] == "validate":
+        cfg = load(argv[2] if len(argv) > 2 else default)
+    else:
+        if len(argv) < 3:
+            sys.exit(__doc__)
+        n = int(argv[3]) if len(argv) > 3 and argv[3].isdigit() else 1
+        rest = argv[4:] if len(argv) > 3 and argv[3].isdigit() else argv[3:]
+        cfg = load(rest[0] if rest else default)
+    for w in cfg.warnings:
+        print(f"warning: {w}", file=sys.stderr)
+    if cfg.errors:
+        for e in cfg.errors:
+            print(f"error: {e}", file=sys.stderr)
+        return 1
+    if argv[1] == "validate":
+        print(f"OK: profile={cfg.profile} transport={cfg.transport} architect_mode={cfg.architect_mode}")
+        for key, entries in cfg.entries.items():
+            for i, (agent, model) in enumerate(entries, 1):
+                print(f"  {key} {i}: {agent} {model or '(CLI default)'}")
+        return 0
+    try:
+        agent, model, transport, timeout, extra = cfg.resolve(argv[2], n)
+    except KeyError as e:
+        print(f"error: {e.args[0]}", file=sys.stderr)
+        return 1
+    print(f"agent={agent} model={model} transport={transport} timeout={timeout} "
+          + " ".join(f"{k}={v}" for k, v in extra.items()))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

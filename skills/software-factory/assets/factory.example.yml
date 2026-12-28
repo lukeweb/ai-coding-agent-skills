@@ -1,0 +1,130 @@
+# Software Factory configuration (example proposal).
+# Copy to .agent-workflow/factory.yml only after review: it contains commands
+# (checks) that will be run. Check it with:
+#   python3 <skill>/scripts/factory_config.py validate
+#
+# Models: short names from MODELS in scripts/factory_config.py; a role's model
+# must be in its agent's list. An empty model passes none, so the CLI uses its
+# own default (no extra cost, e.g. on a free plan). Every role except lead takes
+# one entry or a list. Details: references/configuration.md.
+
+profile: simple # simple | advanced (advanced adds the test author and parallel tasks)
+
+# transport: herdr # peers in visible Herdr panes (lead inside Herdr); default: background
+
+architect_mode: disabled # disabled (the lead designs) | enabled | auto (only above limits.architect_min_tasks)
+
+agents:
+  # sandbox_enforced: true allows the agent to run as a peer. It declares that
+  # the CLI's read-only and sandbox controls work on this machine; it is not proof.
+  # Every peer is denied secret files (.env, keys, credentials; list in
+  # scripts/lib/secret_paths.py) and gets no inherited environment variables.
+  claude:
+    # Claude peers run read-only (Read, Grep, Glob; --restricted), with deny
+    # rules for secret files passed via --settings; write mode is disabled.
+    # true lets claude review as a peer (the default reviewer list uses it).
+    # Set false if read-only calls do not work on this machine.
+    sandbox_enforced: true
+    models: [opus-5.6, sonnet-5.5, haiku-5.5]
+  codex:
+    # Runs with a permission profile: read = workspace read-only; write = only
+    # the workspace (an isolated Git worktree) is writable. Secret files,
+    # agent credentials and /proc are denied. The only agent that can write.
+    # No models listed: every codex role uses the CLI's default model.
+    sandbox_enforced: true
+    models: []
+  antigravity:
+    # Antigravity CLI (agy), read-only peer. Before setting sandbox_enforced: true:
+    #   1. Log in once interactively: run `agy`.
+    #   2. Add to ~/.gemini/antigravity-cli/settings.json, under permissions.deny:
+    #        "command(*)", "write_file(*)", "mcp(*)"
+    #      plus the read_file(...) rules for secret files printed by:
+    #        python3 -I <skill>/scripts/lib/secret_paths.py agy-deny
+    #      The adapter refuses to run without all of them. They apply to every
+    #      agy session of this user, not only factory calls.
+    #   3. Run `agy models` and keep below only the models it lists.
+    # Read-only; write mode is disabled.
+    sandbox_enforced: false
+    models: []
+
+  # External agents (API providers such as OpenRouter; references/configuration.md).
+  # Keys only in .agent-workflow/factory.secrets.yml (chmod 600), never here.
+  #   engine: codex - Codex CLI with this provider: tools, sandbox, can write
+  #   engine: api   - one text-only chat call: no file access, read roles only
+  # Roles using an external agent must name a model from its list.
+  # openrouter-coder:
+  #   type: external
+  #   engine: codex
+  #   provider: openrouter            # key: providers.openrouter.api_key
+  #   base_url: https://openrouter.ai/api/v1
+  #   wire_api: responses
+  #   sandbox_enforced: true
+  #   models: [qwen/qwen3-coder, deepseek/deepseek-chat-v3.1]
+  # openrouter-reviewer:
+  #   type: external
+  #   engine: api
+  #   provider: openrouter
+  #   base_url: https://openrouter.ai/api/v1
+  #   models: [google/gemini-2.5-pro]
+
+roles:
+  # Required, exactly one: the agent running this skill. Its model is the one
+  # the session was started with; the factory cannot change it.
+  lead:
+    agent: claude
+    model: opus-5.6
+
+  # Writes the spec and design when architect_mode is enabled or auto.
+  # Several entries: each drafts independently; the lead compares and merges.
+  # A claude architect is a read-only peer: needs claude sandbox_enforced: true.
+  architect:
+    agent: claude
+    model: opus-5.6
+
+  # One entry or a list; defaults to the lead when missing. The lead shares
+  # tasks among the entries, one implementer per task. The lead's own agent
+  # means the lead implements, on its own model; a peer implementer must be
+  # able to write (codex, or an external agent with engine: codex).
+  implementer:
+    - { agent: claude, model: opus-5.6 } # the lead itself
+
+  # Required. One entry or a list. Each task is reviewed by every entry whose
+  # agent did not write it, so here claude's tasks get codex and codex's tasks
+  # get claude; the lead merges duplicate findings. Each extra reviewer agent
+  # adds one review call per task.
+  reviewer:
+    - { agent: codex } # empty model = CLI default
+  # ...or split by type; each type is one entry or a list. code is required;
+  # ui runs when ui_paths match, security when security_paths match:
+  # reviewer:
+  #   code:
+  #     - { agent: codex }
+  #     - { agent: antigravity, model: hydrogen-high }
+  #   ui:       { agent: openrouter-reviewer, model: google/gemini-2.5-pro }
+  #   security: { agent: codex }
+
+  # Advanced profile only. Writes acceptance tests before the code; never the
+  # same agent as the task's implementer. Several entries: tasks are shared.
+  # test_author:
+  #   agent: codex
+
+gates: # user approvals
+  idea: true
+  spec: true
+  final: true
+
+limits:
+  fix_rounds: 2
+  question_rounds: 1 # extra rounds with the architect after the first
+  architect_min_tasks: 4 # threshold for architect_mode: auto
+  peer_timeout_seconds: 900
+
+spec: auto # auto (OpenSpec if present, else built-in) | openspec | builtin
+
+checks: [] # commands run in this order, for example:
+#  - npm test
+#  - npm run lint
+#  - npm run build
+
+ui_paths: [] # globs; a match triggers the UI review
+security_paths: [] # globs; a match triggers the security review
