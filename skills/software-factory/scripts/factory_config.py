@@ -6,11 +6,13 @@ Usage:
       Exit 0 and print a role summary when valid; exit 1 with every error otherwise.
       Warnings (unknown keys, ignored models) go to stderr and do not fail.
   factory_config.py resolve ROLE [N] [CONFIG]
-      Print `agent=A model=M transport=T timeout=S engine=E provider=P base_url=U wire_api=W` for entry N
+      Print `agent=A model=M subagent=B transport=T timeout=S engine=E provider=P base_url=U wire_api=W` for entry N
       (1-based, default 1) of ROLE. engine is cli for claude/codex/antigravity; codex or api for an external agent,
       whose key the runner reads from factory.secrets.yml next to CONFIG.
       ROLE is lead, architect, implementer, test_author, reviewer, or reviewer.code / .ui / .security.
       model is the CLI model id, or empty: then pass no MODEL and the CLI uses its own default.
+      subagent is false (a separate CLI process started with run-agent.sh) or true (the lead's own subagent on
+      that model). The lead never takes a role entry itself.
       timeout is limits.peer_timeout_seconds, or its default.
 
 CONFIG defaults to .agent-workflow/factory.yml in the current directory. Needs PyYAML.
@@ -19,6 +21,7 @@ CONFIG defaults to .agent-workflow/factory.yml in the current directory. Needs P
 import importlib.util
 import os
 import re
+import shutil
 import sys
 
 # Short model names per agent, mapped to the id passed to the CLI. Only models the
@@ -43,14 +46,20 @@ MODELS = {
     },
 }
 # Peers whose adapter supports write mode in an isolated worktree (external agents: engine codex).
-WRITE_CAPABLE = {"codex"}
+WRITE_CAPABLE = {"codex", "claude"}
+# Programs the Claude sandbox needs on Linux; without them a claude write call refuses to start.
+CLAUDE_SANDBOX_LINUX = ("bwrap", "socat")
+ROLES_WITH_SUBAGENT = {"architect", "implementer", "reviewer", "test_author"}
 MODEL_ID = re.compile(r"[A-Za-z0-9._:/-]+")
 PROVIDER = re.compile(r"[a-z0-9-]+")
 BASE_URL = re.compile(r"(https://[A-Za-z0-9.-]+|http://(127\.0\.0\.1|localhost))(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?")
 
-TOP_KEYS = {"profile", "transport", "architect_mode", "agents", "roles", "gates", "limits",
+TOP_KEYS = {"profile", "transport", "agents", "roles", "gates", "limits",
             "spec", "spec_dir", "checks", "ui_paths", "security_paths"}
-LIMIT_DEFAULTS = {"fix_rounds": 2, "question_rounds": 1, "architect_min_tasks": 4, "peer_timeout_seconds": 900}
+LIMIT_DEFAULTS = {"fix_rounds": 2, "question_rounds": 1, "peer_timeout_seconds": 900}
+ARCHITECT_KEYS = {"separate_agent", "auto_above_tasks", "agents"}
+MOVED = {"architect_mode": "roles.architect.separate_agent",
+         "limits.architect_min_tasks": "roles.architect.auto_above_tasks"}
 ROLE_KEYS = {"lead", "architect", "implementer", "reviewer", "test_author"}
 REVIEW_TYPES = ("code", "ui", "security")
 WRITE_ROLES = {"implementer", "test_author"}
@@ -67,6 +76,7 @@ class Config:
             self.errors.append("the file must be a YAML mapping")
             return
         self.entries = {}  # role key -> list of (agent, short model or None)
+        self.subagent = {}  # role key -> list of bools, aligned with entries: True = the lead's own subagent
         self._check()
 
     def err(self, msg):
@@ -81,10 +91,15 @@ class Config:
     def _check(self):
         d = self.data
         for key in sorted(set(d) - TOP_KEYS):
-            self.warnings.append(f"unknown top-level key: {key}")
+            if key in MOVED:
+                self.err(f"{key} moved to {MOVED[key]}")
+            else:
+                self.warnings.append(f"unknown top-level key: {key}")
+        if isinstance(d.get("limits"), dict) and "architect_min_tasks" in d["limits"]:
+            self.err(f"limits.architect_min_tasks moved to {MOVED['limits.architect_min_tasks']}")
         self.profile = self._choice("profile", ("simple", "advanced"), "simple")
         self.transport = self._choice("transport", ("background", "herdr"), "background")
-        self.architect_mode = self._choice("architect_mode", ("disabled", "enabled", "auto"), "disabled")
+        self.architect_separate, self.architect_above = False, 4
         self._check_agents(d.get("agents"))
         self._check_roles(d.get("roles"))
         for key in ("gates", "limits"):
@@ -98,6 +113,8 @@ class Config:
                 self.err(f"gates.{name} must be true or false")
         self.limits = dict(LIMIT_DEFAULTS)
         for name, value in (d.get("limits") or {}).items() if isinstance(d.get("limits"), dict) else ():
+            if name == "architect_min_tasks":
+                continue
             if name not in LIMIT_DEFAULTS:
                 self.warnings.append(f"unknown limit: {name}")
             elif not isinstance(value, int) or isinstance(value, bool) or value < 0:
@@ -140,7 +157,7 @@ class Config:
             if name not in MODELS:
                 self.err(f"agents.{name}: unknown CLI agent; use {', '.join(MODELS)}, or type: external")
                 continue
-            for key in sorted(set(conf) - {"type", "sandbox_enforced", "models"}):
+            for key in sorted(set(conf) - {"type", "sandbox_enforced", "models", "strengths", "model_strengths"}):
                 self.warnings.append(f"unknown key agents.{name}.{key}")
             sandbox = conf.get("sandbox_enforced", False)
             if not isinstance(sandbox, bool):
@@ -157,11 +174,12 @@ class Config:
                     self.err(f"agents.{name}.models: unknown model {m!r}; known: {', '.join(known) or 'none'}")
             self.agents[name] = {"engine": "cli", "sandbox": sandbox is True,
                                  "models": [m for m in models if isinstance(m, str) and m in known]}
+            self._check_strengths(name, conf)
 
     def _check_external(self, name, conf):
         """An external agent: a provider (for example OpenRouter) run by the Codex CLI or by a text-only API call."""
         for key in sorted(set(conf) - {"type", "engine", "provider", "base_url", "wire_api", "models",
-                                       "sandbox_enforced", "api_key"}):
+                                       "sandbox_enforced", "api_key", "strengths", "model_strengths"}):
             self.warnings.append(f"unknown key agents.{name}.{key}")
         if "api_key" in conf:
             self.err(f"agents.{name}: never put api_key in factory.yml; it belongs in factory.secrets.yml")
@@ -191,24 +209,44 @@ class Config:
         self.agents[name] = {"engine": engine, "provider": provider, "base_url": base_url, "wire_api": wire_api,
                              "sandbox": sandbox is True or engine == "api",
                              "models": [m for m in models if isinstance(m, str) and MODEL_ID.fullmatch(m)]}
+        self._check_strengths(name, conf)
+
+    def _check_strengths(self, name, conf):
+        """strengths: what the agent is good at; model_strengths: the same per model. Hints for the lead only."""
+        def is_list(v):
+            return isinstance(v, list) and all(isinstance(x, str) and x.strip() for x in v)
+        if conf.get("strengths") is not None and not is_list(conf["strengths"]):
+            self.err(f"agents.{name}.strengths must be a list of strings")
+        per_model = conf.get("model_strengths")
+        if per_model is None:
+            return
+        if not isinstance(per_model, dict):
+            self.err(f"agents.{name}.model_strengths must map model names to lists of strings")
+            return
+        for model, value in per_model.items():
+            if model not in self.agents[name]["models"]:
+                self.err(f"agents.{name}.model_strengths: {model!r} is not in agents.{name}.models")
+            elif not is_list(value):
+                self.err(f"agents.{name}.model_strengths.{model} must be a list of strings")
 
     def _entries(self, key, value, multiple=True):
-        """Normalise one entry or a list of entries to [(agent, model)]."""
+        """Normalise one entry or a list of entries to [(agent, model)]; `subagent` goes to self.subagent[key]."""
         items = value if isinstance(value, list) else [value]
         if isinstance(value, list) and not multiple:
             self.err(f"roles.{key} must be a single entry, not a list")
             return []
         if not items:
             self.err(f"roles.{key} is an empty list")
-        out = []
+        out, modes = [], []
+        self.subagent[key] = modes
         for i, item in enumerate(items, 1):
             where = f"roles.{key}" + (f"[{i}]" if isinstance(value, list) else "")
             if not isinstance(item, dict) or "agent" not in item:
                 self.err(f"{where} must be a mapping with an agent")
                 continue
-            for extra in sorted(set(item) - {"agent", "model"}):
+            for extra in sorted(set(item) - {"agent", "model", "subagent"}):
                 self.warnings.append(f"unknown key {where}.{extra}")
-            agent, model = item["agent"], item.get("model")
+            agent, model, sub = item["agent"], item.get("model"), item.get("subagent", False)
             if model == "":
                 model = None
             if not isinstance(agent, str):
@@ -223,8 +261,63 @@ class Config:
                 self.err(f"{where}: model {model!r} is not in agents.{agent}.models")
             elif model is None and self.agents[agent]["engine"] != "cli":
                 self.err(f"{where}: external agent {agent} needs a model")
+            if not isinstance(sub, bool):
+                self.err(f"{where}: subagent must be true or false")
+                sub = False
+            elif sub and key.split(".")[0] not in ROLES_WITH_SUBAGENT:
+                self.err(f"{where}: subagent applies only to architect, implementer, reviewer and test_author")
+                sub = False
             out.append((agent, model))
+            modes.append(sub)
+        if len(set(zip(out, modes))) < len(out):
+            self.warnings.append(f"roles.{key} lists the same entry twice")
         return out
+
+    def _check_architect(self, value):
+        """roles.architect: missing = the lead designs; one entry or a list = always a separate agent; or a mapping
+        with separate_agent (false | true | auto), auto_above_tasks and agents."""
+        if value is None:
+            return
+        if isinstance(value, dict) and "agent" not in value:
+            for key in sorted(set(value) - ARCHITECT_KEYS):
+                self.err(f"unknown key roles.architect.{key}; use {', '.join(sorted(ARCHITECT_KEYS))}")
+            separate = value.get("separate_agent", True)
+            if not (isinstance(separate, bool) or separate == "auto"):  # 1 and 0 would pass `in (True, False)`
+                self.err("roles.architect.separate_agent must be false, true or auto")
+                return
+            above = value.get("auto_above_tasks", 4)
+            if not isinstance(above, int) or isinstance(above, bool) or above < 0:
+                self.err("roles.architect.auto_above_tasks must be a non-negative integer")
+                above = 4
+            self.architect_separate, self.architect_above = separate, above
+            if separate is False:
+                return
+            if value.get("agents") is None:
+                self.err(f"roles.architect.separate_agent is {str(separate).lower()} but roles.architect.agents is "
+                         "missing")
+                return
+            self.entries["architect"] = self._entries("architect", value["agents"])
+        else:
+            self.architect_separate = True
+            self.entries["architect"] = self._entries("architect", value)
+
+    def architect_summary(self):
+        if self.architect_separate == "auto":
+            return f"auto (separate above {self.architect_above} tasks)"
+        return "separate agent" if self.architect_separate else "lead"
+
+    def _check_subagents(self):
+        """A subagent is started by the lead's own tool, so it must be the lead's agent."""
+        for key, entries in self.entries.items():
+            for i, ((agent, _), sub) in enumerate(zip(entries, self.subagent.get(key, []))):
+                if not sub:
+                    continue
+                where = f"roles.{key}" + (f"[{i + 1}]" if len(entries) > 1 else "")
+                if agent != self.lead_agent:
+                    self.err(f"{where}: a subagent must be the lead's agent ({self.lead_agent}), not {agent}")
+                else:
+                    self.warnings.append(f"{where}: a subagent runs with the lead's permissions, without the "
+                                         "runner's sandbox, worktree check and secret protections")
 
     def _check_roles(self, roles):
         if not isinstance(roles, dict):
@@ -242,13 +335,11 @@ class Config:
         self.lead_agent = lead[0][0]
         if self.agents.get(self.lead_agent, {}).get("engine", "cli") != "cli":
             self.err("roles.lead must be the CLI agent running this skill, not an external agent")
-        self.entries["implementer"] = (self._entries("implementer", roles["implementer"])
-                                       if roles.get("implementer") is not None else list(lead))
-        if self.architect_mode != "disabled":
-            if roles.get("architect") is None:
-                self.err(f"architect_mode is {self.architect_mode} but roles.architect is missing")
-            else:
-                self.entries["architect"] = self._entries("architect", roles["architect"])
+        if roles.get("implementer") is None:
+            self.err("roles.implementer is required: the lead never implements")
+        else:
+            self.entries["implementer"] = self._entries("implementer", roles["implementer"])
+        self._check_architect(roles.get("architect"))
         if self.profile == "advanced":
             if roles.get("test_author") is None:
                 self.err("the advanced profile needs roles.test_author")
@@ -268,25 +359,28 @@ class Config:
         else:
             self.entries["reviewer"] = self._entries("reviewer", reviewer)
         if not self.errors:
+            self._check_subagents()
+        if not self.errors:
             self._check_peers()
             self._check_independence()
 
     def _check_peers(self):
-        lead_model = self.entries["lead"][0][1]
         for key, entries in self.entries.items():
             if key == "lead":
                 continue
             role = key.split(".")[0]
-            for agent, model in entries:
-                if agent == self.lead_agent and role in WRITE_ROLES:
-                    if model is not None and model != lead_model:
-                        self.warnings.append(f"roles.{key}: {agent} is the lead, so it works on the lead's "
-                                             f"model; model {model!r} is ignored")
+            for (agent, model), sub in zip(entries, self.subagent[key]):
+                if sub:
                     continue
                 info = self.agents[agent]
                 if role in WRITE_ROLES and not (agent in WRITE_CAPABLE or info["engine"] == "codex"):
-                    self.err(f"roles.{key}: {agent} cannot write as a peer; use the lead's agent or "
-                             f"{', '.join(sorted(WRITE_CAPABLE))}")
+                    self.err(f"roles.{key}: {agent} cannot write as a peer; use "
+                             f"{', '.join(sorted(WRITE_CAPABLE))}, or subagent: true")
+                if role in WRITE_ROLES and agent == "claude" and sys.platform.startswith("linux"):
+                    missing = [p for p in CLAUDE_SANDBOX_LINUX if shutil.which(p) is None]
+                    if missing:
+                        self.warnings.append(f"roles.{key}: a claude write peer needs {' and '.join(missing)} "
+                                             "for its sandbox; its calls fail until installed")
                 if not self.agents[agent]["sandbox"]:
                     self.err(f"roles.{key}: {agent} runs as a peer but agents.{agent}.sandbox_enforced is not true")
                 adapter = f"{agent}.sh" if info["engine"] == "cli" else f"external-{info['engine']}.sh"
@@ -319,7 +413,7 @@ class Config:
                 if typed and not typed - {agent}:
                     self.err(f"no independent {kind} reviewer for implementer {agent}; add one with another agent")
         designers = {a for a, _ in self.entries.get("architect", [])} or {self.lead_agent}
-        if self.architect_mode == "auto":
+        if self.architect_separate == "auto":
             designers.add(self.lead_agent)
         for agent in designers:
             if not code_reviewers - {agent}:
@@ -337,6 +431,7 @@ class Config:
         if not 1 <= n <= len(entries):
             raise KeyError(f"role {key} has {len(entries)} entr{'y' if len(entries) == 1 else 'ies'}")
         agent, model = entries[n - 1]
+        sub = self.subagent[key][n - 1]
         info = self.agents[agent]
         if info["engine"] == "cli":
             model_id = MODELS[agent][model] if model else ""
@@ -346,7 +441,7 @@ class Config:
             extra = {k: info[k] for k in ("engine", "provider", "base_url", "wire_api")}
             if info["engine"] == "api":
                 extra["wire_api"] = ""
-        return agent, model_id, self.transport, self.limits["peer_timeout_seconds"], extra
+        return agent, model_id, sub, self.transport, self.limits["peer_timeout_seconds"], extra
 
 
 def load(path):
@@ -380,17 +475,18 @@ def main(argv):
             print(f"error: {e}", file=sys.stderr)
         return 1
     if argv[1] == "validate":
-        print(f"OK: profile={cfg.profile} transport={cfg.transport} architect_mode={cfg.architect_mode}")
+        print(f"OK: profile={cfg.profile} transport={cfg.transport} architect={cfg.architect_summary()}")
         for key, entries in cfg.entries.items():
-            for i, (agent, model) in enumerate(entries, 1):
-                print(f"  {key} {i}: {agent} {model or '(CLI default)'}")
+            for i, ((agent, model), sub) in enumerate(zip(entries, cfg.subagent.get(key, [False])), 1):
+                kind = "lead" if key == "lead" else "subagent" if sub else "cli"
+                print(f"  {key} {i}: {agent} {model or '(CLI default)'} ({kind})")
         return 0
     try:
-        agent, model, transport, timeout, extra = cfg.resolve(argv[2], n)
+        agent, model, sub, transport, timeout, extra = cfg.resolve(argv[2], n)
     except KeyError as e:
         print(f"error: {e.args[0]}", file=sys.stderr)
         return 1
-    print(f"agent={agent} model={model} transport={transport} timeout={timeout} "
+    print(f"agent={agent} model={model} subagent={'true' if sub else 'false'} transport={transport} timeout={timeout} "
           + " ".join(f"{k}={v}" for k, v in extra.items()))
     return 0
 

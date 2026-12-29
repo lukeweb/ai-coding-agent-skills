@@ -12,13 +12,13 @@ BASE = {
     "profile": "simple",
     "transport": "background",
     "agents": {
-        "claude": {"sandbox_enforced": False, "models": ["opus-5.6", "sonnet-5.5"]},
+        "claude": {"sandbox_enforced": True, "models": ["opus-5.6", "sonnet-5.5"]},
         "codex": {"sandbox_enforced": True, "models": []},
         "antigravity": {"sandbox_enforced": True, "models": ["hydrogen-high"]},
     },
     "roles": {
         "lead": {"agent": "claude", "model": "opus-5.6"},
-        "implementer": {"agent": "claude"},
+        "implementer": {"agent": "claude", "model": "sonnet-5.5"},
         "reviewer": {"agent": "codex", "model": None},
     },
 }
@@ -56,13 +56,13 @@ class Valid(unittest.TestCase):
     def test_empty_model_forms_pass_no_model(self):
         for empty in (None, ""):
             cfg = config(roles__reviewer={"agent": "codex", "model": empty})
-            self.assertEqual(cfg.resolve("reviewer", 1)[:4], ("codex", "", "background", 900))
+            self.assertEqual(cfg.resolve("reviewer", 1)[:5], ("codex", "", False, "background", 900))
         cfg = config(roles__reviewer={"agent": "codex"})
         self.assertEqual(cfg.resolve("reviewer", 1)[1], "")
 
     def test_short_name_resolves_to_cli_id(self):
         cfg = config(roles__reviewer={"agent": "antigravity", "model": "hydrogen-high"})
-        self.assertEqual(cfg.resolve("reviewer", 1)[:3], ("antigravity", "gemini-4-hydrogen-high", "background"))
+        self.assertEqual(cfg.resolve("reviewer", 1)[:4], ("antigravity", "gemini-4-hydrogen-high", False, "background"))
 
     def test_lists_and_split_reviewer(self):
         cfg = config(roles__reviewer={
@@ -74,9 +74,37 @@ class Valid(unittest.TestCase):
         with self.assertRaises(KeyError):
             cfg.resolve("reviewer.code", 3)
 
-    def test_implementer_defaults_to_lead(self):
+    def test_implementer_is_required(self):
         cfg = config(roles__implementer=DELETE)
-        self.assertEqual(cfg.entries["implementer"], [("claude", "opus-5.6")])
+        self.assertTrue(any("the lead never implements" in e for e in cfg.errors), cfg.errors)
+
+    def test_lead_agent_and_model_is_a_separate_agent(self):
+        cfg = config(roles__implementer=[{"agent": "claude", "model": "opus-5.6"},
+                                         {"agent": "claude", "model": "sonnet-5.5", "subagent": True},
+                                         {"agent": "claude"}])
+        self.assertEqual(cfg.errors, [])
+        self.assertEqual(cfg.subagent["implementer"], [False, True, False])
+        self.assertEqual(cfg.resolve("implementer", 1)[:3], ("claude", "claude-opus-5-6", False))
+        self.assertEqual(cfg.resolve("implementer", 2)[:3], ("claude", "claude-sonnet-5-5", True))
+        self.assertTrue(any("lead's permissions" in w for w in cfg.warnings))
+
+    def test_claude_cli_peer_needs_sandbox_enforced(self):
+        cfg = config(agents__claude={"sandbox_enforced": False, "models": ["opus-5.6", "sonnet-5.5"]})
+        self.assertTrue(any("sandbox_enforced is not true" in e for e in cfg.errors), cfg.errors)
+
+    def test_subagent_needs_no_sandbox_and_works_for_every_role(self):
+        cfg = config(agents__claude={"sandbox_enforced": False, "models": ["opus-5.6", "sonnet-5.5"]},
+                     roles__architect={"agent": "claude", "model": "opus-5.6", "subagent": True},
+                     roles__implementer={"agent": "claude", "model": "sonnet-5.5", "subagent": True})
+        self.assertEqual(cfg.errors, [])
+        self.assertEqual(cfg.subagent["architect"], [True])
+
+    def test_strengths(self):
+        cfg = config(agents__claude={"sandbox_enforced": True, "models": ["opus-5.6", "sonnet-5.5"],
+                                     "strengths": ["design"],
+                                     "model_strengths": {"sonnet-5.5": ["small tasks"]}})
+        self.assertEqual(cfg.errors, [])
+        self.assertEqual(cfg.warnings, [])
 
 
 EXTERNAL = {"type": "external", "engine": "codex", "provider": "openrouter",
@@ -87,7 +115,7 @@ class External(unittest.TestCase):
     def test_external_reviewer_resolves_engine_and_provider(self):
         cfg = config(agents__ext=dict(EXTERNAL), roles__reviewer={"agent": "ext", "model": "qwen/qwen3-coder"})
         self.assertEqual(cfg.errors, [])
-        agent, model, transport, timeout, extra = cfg.resolve("reviewer", 1)
+        agent, model, _, transport, timeout, extra = cfg.resolve("reviewer", 1)
         self.assertEqual((agent, model), ("ext", "qwen/qwen3-coder"))
         self.assertEqual(extra, {"engine": "codex", "provider": "openrouter",
                                  "base_url": "https://openrouter.ai/api/v1", "wire_api": "responses"})
@@ -154,19 +182,58 @@ class Invalid(unittest.TestCase):
         self.assertError(config(roles__reviewer={"ui": {"agent": "codex"}}), "needs roles.reviewer.code")
 
     def test_no_self_review(self):
-        cfg = config(agents__claude={"sandbox_enforced": True, "models": ["opus-5.6"]}, roles__reviewer={"agent": "claude"})
+        cfg = config(roles__reviewer={"agent": "claude"})
         self.assertError(cfg, "no independent code reviewer")
 
     def test_peer_needs_sandbox(self):
         cfg = config(agents__codex={"sandbox_enforced": False, "models": []})
         self.assertError(cfg, "sandbox_enforced is not true")
 
+    def test_subagent_rules(self):
+        self.assertError(config(roles__implementer={"agent": "codex", "subagent": True}),
+                         "a subagent must be the lead's agent")
+        self.assertError(config(roles__implementer={"agent": "claude", "subagent": "yes"}),
+                         "subagent must be true or false")
+        self.assertError(config(roles__lead={"agent": "claude", "model": "opus-5.6", "subagent": True}),
+                         "subagent applies only to")
+
+    def test_bad_strengths(self):
+        self.assertError(config(agents__codex={"sandbox_enforced": True, "strengths": "review"}),
+                         "strengths must be a list of strings")
+        self.assertError(config(agents__claude={"models": ["opus-5.6"], "model_strengths": {"haiku-5.5": ["x"]}}),
+                         "is not in agents.claude.models")
+
+    def test_duplicate_entry_warns(self):
+        cfg = config(roles__reviewer=[{"agent": "codex"}, {"agent": "codex"}])
+        self.assertTrue(any("same entry twice" in w for w in cfg.warnings))
+
     def test_write_peer_must_support_write(self):
         cfg = config(roles__implementer={"agent": "antigravity"})
         self.assertError(cfg, "cannot write as a peer")
 
-    def test_architect_required_when_enabled(self):
-        self.assertError(config(architect_mode="enabled"), "roles.architect is missing")
+    def test_architect_forms(self):
+        self.assertFalse(config().architect_separate)  # no roles.architect: the lead designs
+        cfg = config(roles__architect={"agent": "claude", "model": "opus-5.6"})
+        self.assertEqual((cfg.errors, cfg.architect_separate), ([], True))
+        cfg = config(roles__architect={"separate_agent": "auto", "auto_above_tasks": 6,
+                                       "agents": [{"agent": "claude", "model": "opus-5.6"}]})
+        self.assertEqual((cfg.errors, cfg.architect_separate, cfg.architect_above), ([], "auto", 6))
+        self.assertEqual(cfg.entries["architect"], [("claude", "opus-5.6")])
+        cfg = config(roles__architect={"separate_agent": False, "agents": [{"agent": "antigravity"}]})
+        self.assertEqual((cfg.errors, cfg.architect_separate), ([], False))
+        self.assertNotIn("architect", cfg.entries)  # unused entries are not checked
+
+    def test_architect_errors(self):
+        self.assertError(config(roles__architect={"separate_agent": True}), "roles.architect.agents is missing")
+        for bad in ("sometimes", 1, 0):
+            self.assertError(config(roles__architect={"separate_agent": bad, "agents": {"agent": "codex"}}),
+                             "must be false, true or auto")
+        self.assertError(config(roles__architect={"separate_agent": "auto", "auto_above_tasks": -1,
+                                                  "agents": {"agent": "codex"}}), "auto_above_tasks must be")
+        self.assertError(config(roles__architect={"mode": "auto", "agents": {"agent": "codex"}}),
+                         "unknown key roles.architect.mode")
+        self.assertError(config(architect_mode="enabled"), "architect_mode moved to roles.architect.separate_agent")
+        self.assertError(config(limits={"architect_min_tasks": 4}), "moved to roles.architect.auto_above_tasks")
 
     def test_advanced_needs_independent_test_author(self):
         self.assertError(config(profile="advanced"), "needs roles.test_author")
@@ -180,8 +247,8 @@ class Invalid(unittest.TestCase):
         self.assertError(config(roles__reviewer={"agent": "codex", "model": ["x"]}), "model must be a short name")
 
     def test_timeout_default_and_override(self):
-        self.assertEqual(config().resolve("reviewer", 1)[3], 900)
-        self.assertEqual(config(limits={"peer_timeout_seconds": 300}).resolve("reviewer", 1)[3], 300)
+        self.assertEqual(config().resolve("reviewer", 1)[4], 900)
+        self.assertEqual(config(limits={"peer_timeout_seconds": 300}).resolve("reviewer", 1)[4], 300)
         self.assertError(config(limits={"peer_timeout_seconds": 0}), "from 1 to 86400")
 
     def test_split_ui_reviewer_must_be_independent(self):

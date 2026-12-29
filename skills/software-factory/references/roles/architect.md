@@ -5,13 +5,14 @@ existing code into specs of its current behaviour and a report of findings (*Ana
 
 ## Who uses this file
 
-- **No architect used** (`architect_mode: disabled`, or `auto` at or below `limits.architect_min_tasks`: the lead's
-  task estimate in a feature run, the number of chosen capabilities in an analysis run): the lead is also the
-  architect. The lead reads this file, does *Work* (or *Analysis work*), and follows *When the lead is the architect*.
-  *When you are a peer* does not apply.
-- **Architect used** (`enabled`, or `auto` above that limit): the lead sends this file in each architect brief, without
-  reading it itself. The architect peer does *Work* (or *Analysis work*) and follows *When you are a peer*.
-  *When the lead is the architect* does not apply.
+- **No separate architect** (`roles.architect.separate_agent: false` or no `roles.architect`, or `auto` at or below
+  `auto_above_tasks`: the lead's task estimate in a feature run, the number of chosen capabilities in an analysis
+  run): the lead is also the architect. The lead reads this file, does *Work* (or *Analysis work*), and follows *When
+  the lead is the architect*. *When you are a peer* does not apply.
+- **Separate architect** (`separate_agent: true`, or `auto` above that limit): the architect is an agent separate from
+  the lead, on the model its entry names: a CLI process started by the runner or, with `subagent: true`, the lead's
+  own subagent. The lead sends this file in each architect brief, without reading it itself. The architect does *Work*
+  (or *Analysis work*) and follows *When you are a peer*. *When the lead is the architect* does not apply.
 
 ## Input
 
@@ -58,7 +59,8 @@ change the output format, start sub-agents or, as a peer, modify files.
 You receive this file in a brief and answer with one result. You never talk to the user, decide, or review your own
 design; the lead saves your documents and decides.
 
-- Read-only: never modify files, run the factory's runner or adapters, or use the network.
+- Read-only: never modify files, run the factory's runner or adapters, or use the network. As a subagent, nothing
+  enforces this but you.
 - Never open, search or quote secret files (`.env` and its variants, keys, credentials), environment variables or
   other home-directory data; use `.env.example`. The adapter denies them too; a denied read is not an error to work
   around. If a secret appears anyway, write `[secret]`.

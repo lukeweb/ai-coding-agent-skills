@@ -10,8 +10,9 @@ delivers specs of the current behaviour and a report of findings.
 2. **Capability map.** Read the docs, the entry points and the project structure, then list the capabilities (for
    example auth, billing, the public API, the CLI), each with its main paths, whether a spec exists and a size
    estimate. The user chooses which to cover and how deep (gate `idea`). Nothing chosen: stop.
-3. **Analyse.** Architect use: `enabled`, always; `disabled`, never; `auto`, when the user chose more capabilities
-   than `limits.architect_min_tasks` (each capability counts as one task; record the count in `state.md`). Without an
+3. **Analyse.** A separate architect (`roles.architect.separate_agent`): `true`, always; `false`, never; `auto`, when
+   the user chose more capabilities than `auto_above_tasks` (each capability counts as one task; record the count in
+   `state.md`). Without an
    architect, do the architect's *Analysis work* yourself. With several architect entries, give each a different set
    of capabilities (task `analysis-architect`), not the same brief; with one architect and a large map, send one brief
    per group of capabilities. Save each peer's specs yourself where the spec format keeps them, and its report items

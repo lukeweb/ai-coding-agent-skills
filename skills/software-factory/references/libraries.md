@@ -48,11 +48,12 @@ Rank by fit first, then security and licence, then maintenance, then weight. Wri
 ## 5. Choice and install
 
 - **The lead installs** the default entry before the task starts, with the project's package manager: the manifest,
-  the lockfile (with checksums) and a pinned or narrow version. Nothing is committed before final approval.
-- **A peer's worktree:** the lead creates the worktree from the base commit, then runs the same install command inside
-  it before the call, so the peer has the library without network. This is not uncommitted work the peer depends on:
-  the lead makes the change in the worktree itself. The brief lists the manifest and lockfile as changed by the lead;
-  the peer must not edit them. In the lead's review of the diff, those files must match the lead's install exactly.
+  the lockfile (with checksums) and a pinned or narrow version. Nothing is committed on the run's branch before final
+  approval.
+- **The implementer's worktree:** the lead creates the worktree from the base commit, runs the same install command
+  inside it before the call, so the implementer has the library without network, and commits it in the worktree's
+  seed commit (`roles/lead.md`, *Worktrees for dependent tasks*). The brief lists the manifest and lockfile as
+  installed by the lead; the implementer must not edit them, so the task's diff against the seed does not touch them.
 - **The implementer chooses** within the approved list: it uses the installed default, or, if another approved entry
   fits the task clearly better, reports that (`BLOCKED`, with the reason). The lead then installs that entry and
   sends the task again; no new user approval is needed.

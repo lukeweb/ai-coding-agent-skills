@@ -4,7 +4,8 @@ description: >
   Takes one feature request through fixed stages (idea check, spec, design, build, check, review, fix, delivery) to a
   reviewed change ready to commit. Roles (lead, architect, implementer, reviewer, test author) are assigned to agents
   (Claude Code, Codex, Antigravity, or external API models such as OpenRouter) and models in one config file; every
-  role but the lead can have several agents.
+  role but the lead can have several agents. The lead never implements, reviews or writes tests: those roles are
+  separate agents, run as CLI processes or as the lead's subagents.
   Peers run in the background or in visible Herdr panes, through the skill's own runner. The user approves the idea,
   the spec and the final change. Also analyses an existing project: writes missing specs of its current behaviour and
   a report of bugs, security and performance problems, missing features and proposals. Use when the user asks for the
@@ -40,16 +41,17 @@ agent may open. `scripts/factory_config.py validate` checks the config; `resolve
 
 | Role | Does | Access | Simple | Advanced | Several entries | File |
 | --- | --- | --- | --- | --- | --- | --- |
-| **Lead** | Judges the idea, talks to the user, owns spec, tasks and decisions, integrates, delivers | write | required | required | no | `roles/lead.md` |
-| **Architect** | Writes the spec (what) and the design (how) from the lead's brief; in an analysis run, specs of the current code and a findings report | read | optional | optional | feature: independent drafts; analysis: capabilities split | `roles/architect.md` |
-| **Implementer** | Code and its unit tests, following the project's standards | write | required | required | tasks shared | `roles/implementer.md` |
+| **Lead** | Judges the idea, talks to the user, owns spec, tasks and decisions, integrates, delivers; designs when no architect is used; never implements, reviews or writes tests | write | required | required | no | `roles/lead.md` |
+| **Architect** | Writes the spec (what) and the design (how) from the lead's brief; in an analysis run, specs of the current code and a findings report. The lead itself unless `roles.architect.separate_agent` asks for a separate agent | read | optional | optional | feature: independent drafts; analysis: capabilities split | `roles/architect.md` |
+| **Implementer** | Code and its unit tests, following the project's standards | write | required | required | tasks shared by size, risk and strengths | `roles/implementer.md` |
 | **Reviewer** | Independent review; can be split into code, UI and security | read | required | required | every non-author reviews | to do |
 | **Test author** | Acceptance tests from the spec, before the code | write | – | required | tasks shared | to do |
 
 Each role has one file under `references/roles/`, which is both its specification and its instructions. Without an
 architect, the lead reads `architect.md` too and does that work itself; with one, the lead only sends that file in the
-architect's brief. The same holds for `implementer.md`: the lead reads it for tasks it implements itself and only sends
-it to a peer implementer. Read only the files for roles used in this run.
+architect's brief. The lead never reads the other roles' files: it appends them to their briefs. Every role entry except
+the lead is a separate agent on its own model: a CLI process through the runner, or with `subagent: true` the lead's
+own subagent (`references/configuration.md`). Read only the files for roles used in this run.
 
 ## Communication
 
@@ -69,8 +71,11 @@ Agents exchange work only through self-contained brief and result files, via `sc
   is enforced (`references/adapters.md`, *Secrets*): no inherited environment, `/proc` and secret files denied, no
   writes outside the workspace. The lead keeps the rule itself. Never put secrets in briefs; the runner refuses briefs
   and discards results that look like they contain one. Before every commit, `scripts/check-staged.sh` must pass.
-- Peers never write to the primary working tree; writing peers work in worktrees in `.agent-workflow/worktrees/`.
-- Commit only after final approval; push only after separate approval.
+- Peers never write to the primary working tree; writing peers and subagents work in worktrees in
+  `.agent-workflow/worktrees/`. A subagent has the lead's permissions, so the lead checks that the primary tree did
+  not change.
+- Commit to the run's branch only after final approval (seed commits stay on worktree branches); push only after
+  separate approval.
 
 ## Stages
 

@@ -3,7 +3,7 @@
 How the lead exchanges tasks and results with peers. Read it before the first peer call.
 
 ```sh
-python3 scripts/factory_config.py resolve reviewer 1   # agent=codex model= transport=herdr timeout=900 engine=cli ...
+python3 scripts/factory_config.py resolve reviewer 1   # agent=codex model= subagent=false transport=herdr timeout=900 engine=cli ...
 TRANSPORT=herdr MODEL= WORKDIR=$PWD scripts/run-agent.sh codex read BRIEF RESULT 900
 ```
 
@@ -25,7 +25,8 @@ first call. `RUN_ID` is unique: `YYYYMMDD-HHMMSS-slug` (lowercase letters, digit
 - `state.md`: scope, base commit, assignments, workspaces, worktrees (and their removal), status.
 - `decisions.md`: the decision and reason for every finding, and the exact line
   `REVIEWED TNN: accepted|rejected — reason` after the lead reviews a `write` result, before integrating it.
-- The lead owns all run files; peers never modify them. A writing peer changes only its own worktree.
+- The lead owns all run files; peers never modify them. A writing peer changes only its own worktree. A subagent
+  (`subagent: true`) uses the same brief and result names; the lead saves its answer as the result.
 - The runner serializes calls per workspace. A stale lock blocks calls until the lead checks no process is running and
   removes it.
 - The runner also supports a plan step (`Approved plan: TNN` / `APPROVED TNN`); the factory does not use it.

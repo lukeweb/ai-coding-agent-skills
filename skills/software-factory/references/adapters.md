@@ -20,12 +20,17 @@ With `herdr` outside Herdr, the runner fails; it never falls back to `background
 | Agent | `read` | `write` |
 | --- | --- | --- |
 | `codex`, external with `engine: codex` | yes, permission profile | yes, in its own worktree only |
-| `claude` | yes, `Read`/`Grep`/`Glob` only | no |
+| `claude` | yes, `Read`/`Grep`/`Glob` only | yes, in its own worktree only: edits allowed only there, shell commands in Claude's sandbox without network; refuses to start if the sandbox cannot run (Linux: `bubblewrap` and `socat`) |
 | `antigravity` | yes, needs the deny rules in its settings | no |
 | external with `engine: api` | text only: it cannot read files, so put the code or diff in the brief | no |
 
-A Codex peer cannot commit in its worktree; the lead takes its diff. A `claude` peer is the same agent as a `claude`
-lead.
+A writing peer cannot commit in its worktree; the lead takes its diff. A `claude` peer is the same agent as a `claude`
+lead. Claude write mode uses `--restricted` (user and project settings ignored), `--permission-mode dontAsk` and the
+settings from `scripts/lib/secret_paths.py claude-settings write WORKDIR`: its shell commands cannot read the primary
+tree, only the worktree and the repository's `.git`.
+
+A subagent (`subagent: true`) does not go through the runner or an adapter: the lead's tool starts it, with the
+lead's permissions (`roles/lead.md`, *Running a subagent*).
 
 ## Secrets
 

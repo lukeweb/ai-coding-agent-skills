@@ -7,32 +7,45 @@
 # must be in its agent's list. An empty model passes none, so the CLI uses its
 # own default (no extra cost, e.g. on a free plan). Every role except lead takes
 # one entry or a list. Details: references/configuration.md.
+#
+# The lead never implements, reviews or writes tests. Every other entry is a
+# separate agent on its own model, also with the lead's agent and model:
+#   subagent: false (default) - a CLI process through the runner, with its
+#                               sandbox, clean environment and secret checks
+#   subagent: true            - the lead's own subagent on that model (lead's
+#                               agent only); it has the lead's permissions and
+#                               none of the runner's protections
 
 profile: simple # simple | advanced (advanced adds the test author and parallel tasks)
 
 # transport: herdr # peers in visible Herdr panes (lead inside Herdr); default: background
-
-architect_mode: disabled # disabled (the lead designs) | enabled | auto (only above limits.architect_min_tasks)
 
 agents:
   # sandbox_enforced: true allows the agent to run as a peer. It declares that
   # the CLI's read-only and sandbox controls work on this machine; it is not proof.
   # Every peer is denied secret files (.env, keys, credentials; list in
   # scripts/lib/secret_paths.py) and gets no inherited environment variables.
+  # strengths / model_strengths: hints the lead uses to choose an entry per task.
   claude:
-    # Claude peers run read-only (Read, Grep, Glob; --restricted), with deny
-    # rules for secret files passed via --settings; write mode is disabled.
-    # true lets claude review as a peer (the default reviewer list uses it).
-    # Set false if read-only calls do not work on this machine.
+    # Read: Read, Grep, Glob only (--restricted). Write: in its own worktree;
+    # edits only there, shell commands in Claude's sandbox without network.
+    # Write needs bubblewrap and socat on Linux; without them it refuses to start.
+    # Set false if these calls do not work on this machine.
     sandbox_enforced: true
     models: [opus-5.6, sonnet-5.5, haiku-5.5]
+    strengths: [design, implementation, debugging, review]
+    model_strengths:
+      opus-5.6: [hard tasks, architecture, security-sensitive code, debugging]
+      sonnet-5.5: [normal features, refactoring, tests, review]
+      haiku-5.5: [simple tasks, boilerplate, docs, small fixes]
   codex:
     # Runs with a permission profile: read = workspace read-only; write = only
     # the workspace (an isolated Git worktree) is writable. Secret files,
-    # agent credentials and /proc are denied. The only agent that can write.
+    # agent credentials and /proc are denied.
     # No models listed: every codex role uses the CLI's default model.
     sandbox_enforced: true
     models: []
+    strengths: [implementation, tests, debugging, review]
   antigravity:
     # Antigravity CLI (agy), read-only peer. Before setting sandbox_enforced: true:
     #   1. Log in once interactively: run `agy`.
@@ -46,6 +59,7 @@ agents:
     # Read-only; write mode is disabled.
     sandbox_enforced: false
     models: []
+    strengths: [review, exploration]
 
   # External agents (API providers such as OpenRouter; references/configuration.md).
   # Keys only in .agent-workflow/factory.secrets.yml (chmod 600), never here.
@@ -74,25 +88,34 @@ roles:
     agent: claude
     model: opus-5.6
 
-  # Writes the spec and design when architect_mode is enabled or auto; in an
-  # analysis run, specs of the current code and the findings report.
-  # Several entries: feature runs, independent drafts the lead merges;
-  # analysis runs, each takes different capabilities.
-  # A claude architect is a read-only peer: needs claude sandbox_enforced: true.
+  # Writes the spec and the design; in an analysis run, specs of the current
+  # code and the findings report.
   architect:
-    agent: claude
-    model: opus-5.6
+    # false: the lead does it (agents below are not used)
+    # true:  always a separate agent from the list below
+    # auto:  a separate agent only when the lead estimates more tasks (or, in
+    #        an analysis run, chooses more capabilities) than auto_above_tasks
+    separate_agent: false
+    auto_above_tasks: 4
+    # Several entries: feature runs, independent drafts the lead merges;
+    # analysis runs, each takes different capabilities. A claude architect is
+    # a read-only CLI peer (needs claude sandbox_enforced: true), or add
+    # subagent: true to run it as the lead's subagent.
+    agents:
+      - { agent: claude, model: opus-5.6 }
 
-  # One entry or a list; defaults to the lead when missing. The lead shares
-  # tasks among the entries, one implementer per task. The lead's own agent
-  # means the lead implements, on its own model; a peer implementer must be
-  # able to write (codex, or an external agent with engine: codex).
+  # Required. One entry or a list. The lead gives each task to one entry by
+  # size, risk and strengths: simple tasks to a cheaper model, hard ones to a
+  # stronger one. The same agent may appear with several models. A CLI
+  # implementer works in its own worktree: codex, claude, or an external agent
+  # with engine: codex.
   implementer:
-    - { agent: claude, model: opus-5.6 } # the lead itself
+    - { agent: claude, model: opus-5.6 } # separate claude process: hard tasks
+    - { agent: claude, model: sonnet-5.5 } # or add subagent: true
 
   # Required. One entry or a list. Each task is reviewed by every entry whose
-  # agent did not write it, so here claude's tasks get codex and codex's tasks
-  # get claude; the lead merges duplicate findings. Each extra reviewer agent
+  # agent did not write it, so here claude's tasks get codex only (a codex
+  # implementer's tasks would get claude); the lead merges duplicate findings. Each extra reviewer agent
   # adds one review call per task.
   reviewer:
     - { agent: codex } # empty model = CLI default
@@ -107,6 +130,7 @@ roles:
 
   # Advanced profile only. Writes acceptance tests before the code; never the
   # same agent as the task's implementer. Several entries: tasks are shared.
+  # Reviewers and test authors also take subagent: true.
   # test_author:
   #   agent: codex
 
@@ -118,7 +142,6 @@ gates: # user approvals
 limits:
   fix_rounds: 2
   question_rounds: 1 # extra rounds with the architect after the first
-  architect_min_tasks: 4 # threshold for architect_mode: auto
   peer_timeout_seconds: 900
 
 spec: auto # auto: the project's format, else OpenSpec if installed, else ask | openspec | builtin | project
