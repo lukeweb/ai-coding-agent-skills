@@ -53,7 +53,7 @@ Peers can neither read secrets nor inherit them:
 
 | Layer | Enforced by | Covers |
 | --- | --- | --- |
-| Environment | the runner starts peers with `env -i` and an allowlist (`PATH`, `HOME`, `TMPDIR`, locale, `TERM`, `WORKDIR`, `MODEL`) | no secret environment variables reach a peer |
+| Environment | the runner starts peers with `env -i` and an allowlist (`PATH`, `HOME`, `TMPDIR`, locale, `TERM`, `WORKDIR`, `MODEL`) | no secret environment variables reach a peer; the Claude adapters add only `FORCE_PROMPT_CACHING_5M=1` |
 | Other processes | `/proc` denied (Codex); `--restricted` (Claude) | no reading another process's environment |
 | Secret files | the deny lists in `scripts/lib/secret_paths.py`, applied by each adapter | `.env` and its variants, `.envrc`, keys and certificates, `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, `credentials.json`; in `HOME`: `.ssh`, `.aws`, `.azure`, `.gnupg`, `.kube`, `.docker`, `gh` and `gcloud` config, agent credential files |
 | Persistent environment changes | no write access outside the workspace; `.env` and `.envrc` are denied in the workspace too | a peer cannot change shell profiles or direnv files |

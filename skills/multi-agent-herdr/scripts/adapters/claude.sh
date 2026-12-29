@@ -34,7 +34,9 @@ lib_dir="$(cd "$(dirname "$0")" && pwd -P)/../lib"
 herdr_require_env
 
 # stream-json lets the pane show tool calls live; the filter writes only the final answer to RESULT.
-peer_cmd=(claude
+# A peer lives minutes, so it uses the 5-minute prompt cache: writing it costs 1.25x the input price,
+# the 1-hour cache 2x. The runner clears the environment, so the variable is set here.
+peer_cmd=(env FORCE_PROMPT_CACHING_5M=1 claude
   -p
   --permission-mode "$permission_mode"
   --output-format stream-json

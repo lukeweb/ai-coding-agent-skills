@@ -42,7 +42,9 @@ settings=$(python3 -I "$lib_dir/secret_paths.py" "${settings_args[@]}") ||
   { echo "cannot build the Claude deny settings" >&2; exit 3; }
 model_args=()
 [ -z "${MODEL:-}" ] || model_args=(--model "$MODEL")
-exec claude \
+# A peer lives minutes, so it uses the 5-minute prompt cache: writing it costs 1.25x the input price,
+# the 1-hour cache 2x. The runner clears the environment, so the variable is set here.
+exec env FORCE_PROMPT_CACHING_5M=1 claude \
   -p \
   ${model_args[@]+"${model_args[@]}"} \
   --permission-mode "$permission_mode" \
