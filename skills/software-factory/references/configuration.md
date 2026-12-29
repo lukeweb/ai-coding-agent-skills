@@ -24,11 +24,17 @@ file; the skill does not use other skills' configuration.
 | `agents.<name>` | CLI agents: `sandbox_enforced` (bool), `models` (short names). External agents: see below. Both: `strengths` and `model_strengths` | – |
 | `roles` | see below | – |
 | `gates` | `idea` (in an analysis run: the capability map), `spec`, `final`: true (the lead waits for the user) or false (the lead decides, records it and tells the user; `roles/lead.md`, *Gates*) | all true |
-| `limits` | `fix_rounds`, `question_rounds`, `peer_timeout_seconds` | 2, 1, 900 |
+| `limits` | `fix_rounds`, `question_rounds`, `peer_timeout_seconds`, `check_timeout_seconds` (per check command in the gate), `parallel_tasks` (`advanced`) | 2, 1, 900, 1800, 3 |
 | `spec` | `auto` (the format the project uses, else OpenSpec if installed, else ask the user), `openspec`, `builtin`, `project` (the project's own format) | `auto` |
 | `spec_dir` | relative path where built-in template specs are stored | `docs/specs` |
-| `checks` | commands run in order by the lead | `[]` |
-| `ui_paths`, `security_paths` | globs that trigger the UI and security reviews, and the e2e and security testers | `[]` |
+| `checks` | commands the gate (`scripts/gate.py`) runs in order in a worktree; each must exit 0, be non-interactive and not rewrite files (no `--fix`, no snapshot updates). With none, every gate fails: nothing would be verified | `[]` |
+| `protected_paths` | globs (`*` also matches `/`) of files no task may change, add or delete unless its approved scope names them: the files that define the checks (`package.json`, `Makefile`, CI workflows, test and lint config). The gate fails a change to one | `[]` |
+| `ui_paths`, `security_paths` | globs that trigger the UI (and UX) and security reviews, and the e2e and security testers | `[]` |
+| `review_routing` | `low`, `medium`, `high`: how many eligible code reviewers a task of that risk gets, a number or `all` (in list order, so put the one you prefer for small tasks first) | 1, all, all |
+| `always_ask` | kinds of change the user approves before a commit even with gates off | payments; auth and permissions; migrations; new or upgraded dependencies; CI, build and deploy config; spec assumptions that are product decisions |
+| `delivery` | `commit` (a local commit), `pr` (after the push approval, push the run's branch and open a pull request; never merged by the factory) | `commit` |
+| `project` | `purpose` (text), `users`, `security_hotspots`, `design_system` (lists of text or paths): passed into design, UI, UX and security review and tester briefs | – |
+| `dev_ports` | `base`, `step`: a parallel task's dev server port is `base + step × task number` | 5100, 10 |
 
 ## Roles
 
@@ -68,11 +74,13 @@ architect:
 means `separate_agent: true` with those agents; no `roles.architect` means the lead. The old keys `architect_mode` and
 `limits.architect_min_tasks` are errors that name their new place.
 
-A split reviewer has the keys `code` (required), `ui` and `security`, each one entry or a list. `ui` runs when the
-change touches `ui_paths`, `security` when it touches `security_paths` or the spec has security requirements. Without
-a split, one reviewer covers every kind that applies. Review kinds (`roles/reviewer.md`): `design`, `spec`, `code`,
-`ui`, `security`, `fix`, `final`; `resolve reviewer.KIND` gives `ui` and `security` their own entries when split and
-every other kind the `code` entries.
+A split reviewer has the keys `code` (required), `ui`, `ux` and `security`, each one entry or a list. `ui` (and `ux`,
+when split) runs when the change touches `ui_paths`, `security` when it touches `security_paths` or the spec has
+security requirements. Without a split, one reviewer covers every kind that applies, and the UI review covers the UX
+too. Review kinds (`roles/reviewer.md`): `design`, `spec`, `code`, `ui`, `ux`, `security`, `fix`, `final`; `resolve
+reviewer.KIND` gives `ui`, `ux` and `security` their own entries when split and every other kind the `code` entries.
+How many code reviewers a task gets follows its risk (`review_routing`), never fewer than one eligible reviewer per
+part.
 
 ### Tester
 
@@ -153,7 +161,7 @@ authenticated request to `/responses`. A real OpenRouter call and a full Codex-e
 
 `factory_config.py validate` checks the following; the lead stops on any error.
 
-- Values and types of every key above; unknown keys are warnings.
+- Values and types of every key above; unknown keys are warnings, and so is an empty `always_ask`.
 - Every role agent is under `agents`; every model is in its agent's `models` list, and every listed model is a known
   short name for that agent.
 - `roles.implementer` is required. A CLI entry (`subagent: false`) needs `sandbox_enforced: true` and an adapter for
@@ -165,10 +173,10 @@ authenticated request to `/responses`. A real OpenRouter call and a full Codex-e
   models.
 - Independence, judged by agent identity (a `claude` peer or subagent is the same agent as a `claude` lead): every
   implementer and every designer (the architect, or the lead without one) has a code reviewer from another agent, and
-  so does every implementer for each configured `ui` and `security` review; every implementer has, for each test type,
-  a tester from another agent, and every tester a code reviewer from another agent (when testers are configured). If
-  the lead cannot find one at run time, it stops and asks the user; a review by the same agent never counts as
-  independent.
+  so does every implementer for each configured `ui`, `ux` and `security` review; every implementer has, for each test
+  type, a tester from another agent, and every tester a code reviewer from another agent (when testers are
+  configured). If the lead cannot find one at run time, it stops and asks the user; a review by the same agent never
+  counts as independent.
 
 The script cannot check that a CLI really enforces its sandbox, that a model is still offered, or that the user gave
 an approval.

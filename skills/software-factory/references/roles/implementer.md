@@ -40,6 +40,9 @@ until your change is done.
   module, `.env.example`, docs, a changelog, a migration). If you need a file that is not listed, stop (`BLOCKED`) and
   name it and why; never change a file listed as out of scope. Keep the diff to what the task needs: no unrelated
   refactoring or renaming.
+- Never change, add or delete a file the brief lists as protected (what defines the checks: test and build scripts,
+  CI, lint and test configuration), unless the brief allows that file for this task. The lead's gate fails a change
+  that does. If the task cannot be done without it, stop (`BLOCKED`) and say which file and why.
 - Follow the project's structure, naming, error handling, logging, typing and patterns; match the surrounding code.
   Do not introduce a second way of doing something the project already does one way.
 - Keep public APIs, data formats and existing behaviour outside the task unchanged unless the task changes them;
@@ -119,7 +122,7 @@ Result: first line `# Result: COMPLETE`, `PARTIAL`, `BLOCKED` or `FAILED`, then:
 
 ```markdown
 ## Summary
-One or two sentences.
+Three to five short bullets a person can skim: what the change does and anything the lead must know.
 
 ## Changes
 Each file changed or added, and why; helpers added and where; new config variables (names only); for a fix task,

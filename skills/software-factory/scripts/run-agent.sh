@@ -300,6 +300,7 @@ env -i \
   FACTORY_SECRETS="$secrets_file" \
   "$tmo" --kill-after=10s "$limit_num" "$adapter" "$mode" "$brief_abs" "$result_abs" \
   >"$out_file" 2>"$err_file" &
+call_start=$SECONDS
 peer_pid=$!
 wait "$peer_pid"
 status=$?
@@ -325,7 +326,7 @@ if [ "$status" -ne 0 ]; then
   [ -z "$result_secret" ] || echo "$agent $result_secret" >&2
   { [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; } &&
     fail "$agent timed out after ${limit_num}s (including termination grace period)"
-  fail "$agent exited with status $status"
+  fail "$agent exited with status $status after $((SECONDS - call_start))s"
 fi
 [ -z "$result_secret" ] || fail "$agent $result_secret"
 
@@ -335,4 +336,4 @@ case "$(sed -n '1p' "$result_abs")" in
   *) fail "$agent result has an invalid or missing status line" ;;
 esac
 grep -qx '## Summary' "$result_abs" || fail "$agent result is missing the Summary section"
-echo "OK: $result_abs"
+echo "OK: $result_abs ($((SECONDS - call_start))s)"

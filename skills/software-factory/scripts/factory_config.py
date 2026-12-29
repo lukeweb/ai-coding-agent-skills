@@ -9,8 +9,8 @@ Usage:
       Print `agent=A model=M subagent=B transport=T timeout=S engine=E provider=P base_url=U wire_api=W` for entry N
       (1-based, default 1) of ROLE. engine is cli for claude/codex/antigravity; codex or api for an external agent,
       whose key the runner reads from factory.secrets.yml next to CONFIG.
-      ROLE is lead, architect, implementer, reviewer, reviewer.KIND (design, spec, code, ui, security, fix, final:
-      ui and security resolve to their own entries if split, every other kind to reviewer.code), tester, or
+      ROLE is lead, architect, implementer, reviewer, reviewer.KIND (design, spec, code, ui, ux, security, fix,
+      final: ui, ux and security resolve to their own entries if split, every other kind to reviewer.code), tester, or
       tester.general / .security / .regression / .performance / .e2e. A tester type without its own entries resolves
       to tester.general, and with an unsplit tester to tester.
       model is the CLI model id, or empty: then pass no MODEL and the CLI uses its own default.
@@ -57,16 +57,26 @@ MODEL_ID = re.compile(r"[A-Za-z0-9._:/-]+")
 PROVIDER = re.compile(r"[a-z0-9-]+")
 BASE_URL = re.compile(r"(https://[A-Za-z0-9.-]+|http://(127\.0\.0\.1|localhost))(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?")
 
-TOP_KEYS = {"profile", "transport", "agents", "roles", "gates", "limits",
-            "spec", "spec_dir", "checks", "ui_paths", "security_paths"}
-LIMIT_DEFAULTS = {"fix_rounds": 2, "question_rounds": 1, "peer_timeout_seconds": 900}
+TOP_KEYS = {"profile", "transport", "agents", "roles", "gates", "limits", "spec", "spec_dir", "checks", "ui_paths",
+            "security_paths", "protected_paths", "review_routing", "always_ask", "delivery", "project", "dev_ports"}
+LIMIT_DEFAULTS = {"fix_rounds": 2, "question_rounds": 1, "peer_timeout_seconds": 900, "check_timeout_seconds": 1800,
+                  "parallel_tasks": 3}
+# How many eligible code reviewers a task gets, by the risk the lead rates it: a number or "all".
+ROUTING_DEFAULTS = {"low": 1, "medium": "all", "high": "all"}
+# Changes the user always approves before a commit, even with gates turned off.
+ALWAYS_ASK_DEFAULTS = ["payments and billing", "authentication, authorization and permissions",
+                       "database schema or data migrations", "new or upgraded dependencies",
+                       "CI, build and deploy configuration", "spec assumptions that are product or business decisions"]
+PROJECT_KEYS = {"purpose": str, "users": list, "security_hotspots": list, "design_system": list}
+DEV_PORT_DEFAULTS = {"base": 5100, "step": 10}
 ARCHITECT_KEYS = {"separate_agent", "auto_above_tasks", "agents"}
 MOVED = {"architect_mode": "roles.architect.separate_agent",
          "limits.architect_min_tasks": "roles.architect.auto_above_tasks",
          "roles.test_author": "roles.tester"}
 ROLE_KEYS = {"lead", "architect", "implementer", "reviewer", "tester"}
-REVIEW_TYPES = ("code", "ui", "security")  # config keys of a split reviewer
-REVIEW_KINDS = ("design", "spec", "code", "ui", "security", "fix", "final")  # what the lead asks for
+REVIEW_TYPES = ("code", "ui", "ux", "security")  # config keys of a split reviewer
+REVIEW_KINDS = ("design", "spec", "code", "ui", "ux", "security", "fix", "final")  # what the lead asks for
+OWN_REVIEWERS = ("ui", "ux", "security")  # kinds that use their own entries when the reviewer is split
 TEST_TYPES = ("general", "security", "regression", "performance", "e2e")
 WRITE_ROLES = {"implementer", "tester"}
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
@@ -129,16 +139,76 @@ class Config:
                 self.limits[name] = value
         if not 1 <= self.limits["peer_timeout_seconds"] <= 86400:
             self.err("limits.peer_timeout_seconds must be from 1 to 86400")
-        for key in ("checks", "ui_paths", "security_paths"):
+        if not 1 <= self.limits["check_timeout_seconds"] <= 86400:
+            self.err("limits.check_timeout_seconds must be from 1 to 86400")
+        if self.limits["parallel_tasks"] < 1:
+            self.err("limits.parallel_tasks must be at least 1")
+        for key in ("checks", "ui_paths", "security_paths", "protected_paths", "always_ask"):
             value = d.get(key, [])
             if value is not None and not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
                 self.err(f"{key} must be a list of strings")
+        self.checks = [c for c in d.get("checks") or [] if isinstance(c, str)]
+        self.protected_paths = [p for p in d.get("protected_paths") or [] if isinstance(p, str)]
+        self.always_ask = d["always_ask"] if isinstance(d.get("always_ask"), list) else list(ALWAYS_ASK_DEFAULTS)
+        if d.get("always_ask") == []:
+            self.warnings.append("always_ask is empty: with gates off, nothing is shown to the user before a commit")
+        self._check_routing(d.get("review_routing"))
+        self.delivery = self._choice("delivery", ("commit", "pr"), "commit")
+        self._check_project(d.get("project"))
+        self._check_ports(d.get("dev_ports"))
         if d.get("spec", "auto") not in ("auto", "openspec", "builtin", "project"):
             self.err("spec must be auto, openspec, builtin or project")
         spec_dir = d.get("spec_dir", "docs/specs")
         if (not isinstance(spec_dir, str) or not spec_dir or spec_dir.startswith(("/", "~"))
                 or ".." in spec_dir.split("/")):
             self.err("spec_dir must be a relative path inside the project")
+
+    def _check_routing(self, value):
+        self.routing = dict(ROUTING_DEFAULTS)
+        if value is None:
+            return
+        if not isinstance(value, dict):
+            self.err("review_routing must be a mapping of low, medium, high")
+            return
+        for risk, n in value.items():
+            if risk not in ROUTING_DEFAULTS:
+                self.err(f"unknown risk review_routing.{risk}; use low, medium, high")
+            elif n != "all" and (not isinstance(n, int) or isinstance(n, bool) or n < 1):
+                self.err(f"review_routing.{risk} must be a number of reviewers (at least 1) or all")
+            else:
+                self.routing[risk] = n
+
+    def _check_project(self, value):
+        if value is None:
+            return
+        if not isinstance(value, dict):
+            self.err("project must be a mapping")
+            return
+        for key, item in value.items():
+            kind = PROJECT_KEYS.get(key)
+            if kind is None:
+                self.warnings.append(f"unknown key project.{key}")
+            elif kind is str and not isinstance(item, str):
+                self.err(f"project.{key} must be a string")
+            elif kind is list and not (isinstance(item, list) and all(isinstance(v, str) for v in item)):
+                self.err(f"project.{key} must be a list of strings")
+
+    def _check_ports(self, value):
+        self.dev_ports = dict(DEV_PORT_DEFAULTS)
+        if value is None:
+            return
+        if not isinstance(value, dict):
+            self.err("dev_ports must be a mapping with base and step")
+            return
+        for key, item in value.items():
+            if key not in DEV_PORT_DEFAULTS:
+                self.warnings.append(f"unknown key dev_ports.{key}")
+            elif not isinstance(item, int) or isinstance(item, bool) or item < 1:
+                self.err(f"dev_ports.{key} must be a positive integer")
+            else:
+                self.dev_ports[key] = item
+        if not 1024 <= self.dev_ports["base"] <= 65000:
+            self.err("dev_ports.base must be from 1024 to 65000")
 
     def _check_agents(self, agents):
         self.agents = {}
@@ -427,7 +497,7 @@ class Config:
         for agent in implementers:
             if not code_reviewers - {agent}:
                 self.err(f"no independent code reviewer for implementer {agent}; add a reviewer with another agent")
-            for kind in ("ui", "security"):
+            for kind in OWN_REVIEWERS:
                 typed = {a for a, _ in self.entries.get(f"reviewer.{kind}", [])}
                 if typed and not typed - {agent}:
                     self.err(f"no independent {kind} reviewer for implementer {agent}; add one with another agent")
@@ -453,8 +523,9 @@ class Config:
                          "agent")
 
     def reviewer_key(self, kind):
-        """The entries that do review KIND: ui and security their own if split, every kind else the code reviewer."""
-        own = (f"reviewer.{kind}",) if kind in ("ui", "security") else ()
+        """The entries that do review KIND: ui, ux and security their own if split, every other kind the code
+        reviewer."""
+        own = (f"reviewer.{kind}",) if kind in OWN_REVIEWERS else ()
         for key in own + ("reviewer.code", "reviewer"):
             if key in self.entries:
                 return key
@@ -529,6 +600,9 @@ def main(argv):
         return 1
     if argv[1] == "validate":
         print(f"OK: profile={cfg.profile} transport={cfg.transport} architect={cfg.architect_summary()}")
+        print("  review_routing: " + ", ".join(f"{k}={v}" for k, v in cfg.routing.items())
+              + f"; delivery={cfg.delivery}; checks={len(cfg.checks)}; protected_paths={len(cfg.protected_paths)}"
+              + f"; always_ask={len(cfg.always_ask)}")
         for key, entries in cfg.entries.items():
             for i, ((agent, model), sub) in enumerate(zip(entries, cfg.subagent.get(key, [False])), 1):
                 kind = "lead" if key == "lead" else "subagent" if sub else "cli"

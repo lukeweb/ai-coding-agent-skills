@@ -72,7 +72,7 @@ Result: first line `# Result: COMPLETE`, `PARTIAL`, `BLOCKED` or `FAILED`, then:
 
 ```markdown
 ## Summary
-One or two sentences.
+Three to five short bullets a person can skim.
 
 ## Spec (version N)
 Requirements R1… with acceptance criteria; out of scope.

@@ -63,9 +63,12 @@ Agents exchange work only through self-contained brief and result files, via `sc
 - No agent reviews its own work, judged by agent: a `claude` peer is the same agent as a `claude` lead. If no
   independent reviewer is available, stop and ask the user.
 - A required role without an agent stops the run; never substitute silently.
-- The lead runs tests, lint and build; only real exit codes count.
+- The lead runs tests, lint and build through the gate (`scripts/gate.py`): the configured `checks` on one commit
+  (none configured fails), failing on changes to `protected_paths`; only real exit codes count. No tester or reviewer sees a commit that failed
+  the gate. Task stages are recorded only through `scripts/factory_state.py`, which refuses a skipped step.
 - The user approves the idea, the spec and the final change, unless the user turned that gate off in `gates`
-  (`roles/lead.md`, *Gates*). A spec changed after approval needs the user's approval again.
+  (`roles/lead.md`, *Gates*). A spec changed after approval needs the user's approval again, and changes listed in
+  `always_ask` (payments, auth, migrations, dependencies, CI and deploy config, product decisions) always do.
 - No agent opens, prints or copies secret files (`.env`, keys, credentials) or environment variables. For peers this
   is enforced (`references/adapters.md`, *Secrets*): no inherited environment, `/proc` and secret files denied, no
   writes outside the workspace. The lead keeps the rule itself. Never put secrets in briefs; the runner refuses briefs
@@ -78,9 +81,10 @@ Agents exchange work only through self-contained brief and result files, via `sc
 
 ## Stages
 
-Feature run: intake → idea check (**user decides**) → spec (**user approves**) → design and design review →
-tests before the code (testers, if configured) → build → check → tests after the code → review → fix (at most
-`limits.fix_rounds`) → final review → final approval (**user**) → deliver.
+Feature run: intake → idea check (**user decides**) → spec (**user approves**) → design and design review → tests
+before the code (testers, if configured) → build → gate → tests after the code → review (as many reviewers as the
+task's risk asks for) → fix (at most `limits.fix_rounds`, then the user decides) → base check, gate and final review →
+final approval (**user**) → deliver (a commit, or a pull request with `delivery: pr`).
 
 Analysis run: intake → capability map (**user chooses**) → specs of current behaviour and findings report → spec
 review → specs approved (**user**) → deliver the specs. No code changes.
@@ -95,5 +99,7 @@ The lead stops and asks the user in the cases listed in `references/roles/lead.m
 - `references/analysis.md`: only for an analysis run, or a feature in an area without a spec.
 - `references/adapter-internals.md`: for maintainers, not needed during a run.
 - `assets/spec-template.md`: the built-in spec format.
-- `scripts/factory_config.py` (config check, role resolution), `scripts/check-staged.sh` (secret check before a
-  commit), `scripts/run-agent.sh` with `scripts/adapters/` and `scripts/lib/`; tests in `scripts/test_*.py`.
+- `scripts/factory_config.py` (config check, role resolution), `scripts/gate.py` (checks and protected paths on one
+  commit), `scripts/factory_state.py` (task stages, resume, `status --html` page), `scripts/check-staged.sh` (secret
+  check before a commit), `scripts/run-agent.sh` with `scripts/adapters/` and `scripts/lib/`; tests in
+  `scripts/test_*.py`.

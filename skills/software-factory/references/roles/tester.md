@@ -27,6 +27,9 @@ accepted findings about the tests.
 - Write only tests, fixtures, test data and test helpers, in the files in scope. Never change production code, build
   or dependency files: if testing needs a change there (a hook, a seam, a missing tool), report it.
 - Map every test to an acceptance criterion or requirement ID; a test that maps to none is out of scope.
+- Never change, add or delete a file the brief lists as protected (what defines the checks: test runner and CI
+  configuration, test scripts), unless the brief allows it for this task; the lead's gate fails a change that does.
+  New test files are fine.
 - Put tests where the project keeps tests of that kind (acceptance, integration, e2e, benchmarks), with names that
   cannot clash with the implementer's unit tests. Reuse the project's fixtures and helpers; a new shared fixture only
   in a file the brief puts in scope.
@@ -114,7 +117,7 @@ Result: first line `# Result: COMPLETE`, `PARTIAL`, `BLOCKED` or `FAILED`, then:
 
 ```markdown
 ## Summary
-Type, phase, and one or two sentences.
+Three to five short bullets a person can skim: the type, the phase, the outcome.
 
 ## Tests
 Each test file added or changed, and what it checks.

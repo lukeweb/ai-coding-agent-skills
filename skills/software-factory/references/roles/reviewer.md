@@ -6,10 +6,10 @@ spec, a task's change, its UI or security, the fixes of earlier findings, or the
 ## Who uses this file
 
 A reviewer is always an agent separate from the lead and from the author of what it reviews, on the model its entry
-names: a CLI process started by the runner in read mode, a text-only API agent (`engine: api`) that sees only what
-the brief contains, or, with `subagent: true`, the lead's own subagent. The lead appends this file to each review
-brief without reading it; the reviewer follows all of it. A split reviewer (`code`, `ui`, `security`) gives the UI and
-security kinds their own agents; every other kind goes to the code reviewer.
+names: a CLI process started by the runner in read mode, a text-only API agent (`engine: api`) that sees only what the
+brief contains, or, with `subagent: true`, the lead's own subagent. The lead appends this file to each review brief
+without reading it; the reviewer follows all of it. A split reviewer (`code`, `ui`, `ux`, `security`) gives the UI, UX
+and security kinds their own agents; every other kind goes to the code reviewer.
 
 ## Input
 
@@ -87,7 +87,16 @@ parsing, public interfaces.
 **UI** (task `review-ui`). The changed screens and components against the requirements: every state (loading, empty,
 error, success, long content), consistency with existing components and styles, accessibility (labels, roles,
 keyboard use, focus, contrast where checkable from code), responsive layout, user-facing text. The e2e tester's
-accessibility results are evidence; do not repeat its findings, add what it could not check.
+accessibility results are evidence; do not repeat its findings, add what it could not check. When the brief also
+asks for a separate UX review, keep to the visual side: the design system and its tokens or shared components, no
+one-off styles or hard-coded colours where a theme value exists, spacing, alignment, hierarchy, contrast and layout
+at phone width.
+
+**UX** (task `review-ux`, only when the brief asks for it). How the change works for the people who use it: each
+user flow the spec names works from start to end with no dead ends; loading, empty and error states say something
+useful; every kind of user the brief names (for example signed out, signed in, each role) gets a sensible path that
+follows the app's existing patterns; user-facing text is short, plain and consistent; accessibility (real buttons
+and links, labels, focus order, keyboard use, alt text). Report a problem a user would hit, not a matter of taste.
 
 **Security** (task `review-security`). Access control on every new entry point, authentication and sessions, input
 validation and injection (SQL, command, template, path traversal), output encoding, file and upload handling,
@@ -110,7 +119,7 @@ say why), then:
 
 ```markdown
 ## Summary
-Kind, what was reviewed, and one or two sentences.
+Three to five short bullets a person can skim: the kind, what was reviewed, the outcome.
 
 ## Findings
 ### [F01] High — path/to/file:42 — Correctness

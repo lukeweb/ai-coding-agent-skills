@@ -121,12 +121,14 @@ roles:
     - { agent: codex } # empty model = CLI default; reviews claude's code
     - { agent: claude, model: sonnet-5.5 } # reviews codex's tests
   # ...or split by type; each type is one entry or a list. code is required;
-  # ui runs when ui_paths match, security when security_paths match:
+  # ui (and ux, if given) runs when ui_paths match, security when
+  # security_paths match:
   # reviewer:
   #   code:
   #     - { agent: codex }
   #     - { agent: antigravity, model: hydrogen-high }
   #   ui:       { agent: openrouter-reviewer, model: google/gemini-2.5-pro }
+  #   ux:       { agent: codex }
   #   security: { agent: codex }
 
   # Optional in simple, required in advanced. Tests each task from outside,
@@ -150,17 +152,55 @@ gates: # user approvals
   final: true
 
 limits:
-  fix_rounds: 2
+  fix_rounds: 2 # per task; then the user decides (continue, accept, drop)
   question_rounds: 1 # extra rounds with the architect after the first
   peer_timeout_seconds: 900
+  check_timeout_seconds: 1800 # per check command in the gate
+  parallel_tasks: 3 # advanced profile only
 
 spec: auto # auto: the project's format, else OpenSpec if installed, else ask | openspec | builtin | project
 spec_dir: docs/specs # where built-in template specs are stored
 
-checks: [] # commands run in this order, for example:
-#  - npm test
+checks: [] # the gate (scripts/gate.py) runs these in order in a worktree; non-interactive,
+#  never rewriting files (no --fix), for example:
+#  - npm ci --prefer-offline
 #  - npm run lint
+#  - npm test -- --run
 #  - npm run build
 
-ui_paths: [] # globs; a match triggers the UI review
-security_paths: [] # globs; a match triggers the security review
+# Files no task may change unless its approved scope names them: what defines
+# the checks. The gate fails a change, addition or deletion. Globs; * matches /.
+protected_paths: []
+#  - package.json
+#  - Makefile
+#  - .github/*
+#  - "*eslint*"
+#  - "*.config.*"
+
+ui_paths: [] # globs; a match triggers the UI (and UX) review and the e2e tester
+security_paths: [] # globs; a match triggers the security review and tester
+
+# Code reviewers per task by the risk the lead rates (a number or all), taken in
+# list order from the eligible reviewer entries; never fewer than one per part.
+review_routing:
+  low: 1
+  medium: all
+  high: all
+
+# Changes the user approves before a commit even with gates off. Leave out to
+# use the defaults: payments; auth and permissions; migrations; new or upgraded
+# dependencies; CI, build and deploy config; product decisions in the spec.
+# always_ask:
+#   - payments and billing
+#   - anything under src/billing/
+
+delivery: commit # commit | pr (after push approval: push the branch, open a PR; never merged)
+
+# Optional: passed to design, UI, UX and security reviews and testers.
+# project:
+#   purpose: "Invoicing for small businesses"
+#   users: [signed-out visitor, customer, admin]
+#   security_hotspots: [src/auth/, src/billing/webhooks/]
+#   design_system: [src/ui/tokens.ts, src/ui/components/]
+
+# dev_ports: { base: 5100, step: 10 } # dev server port per parallel task

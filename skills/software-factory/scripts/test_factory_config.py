@@ -166,6 +166,45 @@ class Invalid(unittest.TestCase):
     def assertError(self, cfg, text):
         self.assertTrue(any(text in e for e in cfg.errors), cfg.errors)
 
+    def test_run_settings_defaults(self):
+        cfg = config()
+        self.assertEqual(cfg.errors, [])
+        self.assertEqual(cfg.routing, {"low": 1, "medium": "all", "high": "all"})
+        self.assertEqual(cfg.delivery, "commit")
+        self.assertEqual(cfg.limits["check_timeout_seconds"], 1800)
+        self.assertEqual(cfg.limits["parallel_tasks"], 3)
+        self.assertEqual(len(cfg.always_ask), 6)
+        self.assertEqual(cfg.protected_paths, [])
+
+    def test_run_settings_values(self):
+        cfg = config(review_routing={"low": 2, "high": "all"}, delivery="pr", protected_paths=["package.json"],
+                     always_ask=["payments"], project={"purpose": "billing app", "users": ["admins"]},
+                     dev_ports={"base": 6000})
+        self.assertEqual(cfg.errors, [], cfg.errors)
+        self.assertEqual(cfg.routing["low"], 2)
+        self.assertEqual(cfg.always_ask, ["payments"])
+        self.assertEqual(cfg.dev_ports, {"base": 6000, "step": 10})
+
+    def test_run_settings_errors(self):
+        self.assertError(config(review_routing={"low": 0}), "review_routing.low")
+        self.assertError(config(review_routing={"urgent": 1}), "unknown risk")
+        self.assertError(config(delivery="push"), "delivery must be one of")
+        self.assertError(config(protected_paths="package.json"), "protected_paths must be a list")
+        self.assertError(config(project={"users": "admins"}), "project.users")
+        self.assertError(config(dev_ports={"base": 80}), "dev_ports.base")
+        self.assertError(config(limits={"parallel_tasks": 0}), "parallel_tasks")
+        self.assertIn("always_ask is empty", " ".join(config(always_ask=[]).warnings))
+
+    def test_ux_reviewer_split(self):
+        cfg = config(roles__reviewer={"code": {"agent": "codex"}, "ux": {"agent": "antigravity",
+                                                                          "model": "hydrogen-high"}})
+        self.assertEqual(cfg.errors, [], cfg.errors)
+        self.assertEqual(cfg.resolve("reviewer.ux", 1)[0], "antigravity")
+        self.assertEqual(cfg.resolve("reviewer.ui", 1)[0], "codex")
+        self.assertError(config(roles__reviewer={"code": {"agent": "codex"}, "ux": {"agent": "claude",
+                                                                                    "model": "opus-5.6"}}),
+                         "no independent ux reviewer")
+
     def test_model_not_in_agent_list(self):
         self.assertError(config(roles__lead={"agent": "claude", "model": "haiku-5.5"}), "not in agents.claude.models")
 

@@ -18,8 +18,9 @@ This file is for people setting the skill up. The agent's instructions are in [`
 
 ```text
 idea check (you decide) → spec (you approve) → design + design review
-  → tests before the code → build → checks → tests after the code → reviews → fixes
-  → final review → final approval (you) → commit (push only with your separate approval)
+  → tests before the code → build → gate (checks + protected files) → tests after the code
+  → reviews (more for riskier tasks) → fixes (then you decide) → base check, gate, final review
+  → final approval (you) → commit or pull request (push only with your separate approval)
 ```
 
 | Role | What it does | Runs as |
@@ -66,6 +67,10 @@ to set up but has none of these protections.
    echo ".agent-workflow/" >> .gitignore
    ```
 
+   Task worktrees are full checkouts under `.agent-workflow/worktrees/`. A test runner, linter or type checker that
+   does not read `.gitignore` will scan them too when run in your project: exclude `.agent-workflow/` in its config
+   (for example `testPathIgnorePatterns` in Jest, `norecursedirs` in pytest, `exclude` in `tsconfig.json`).
+
 3. **Create the config.** Copy the example and edit it (see *Example configurations* below):
 
    ```sh
@@ -73,9 +78,10 @@ to set up but has none of these protections.
    cp /path/to/software-factory/assets/factory.example.yml .agent-workflow/factory.yml
    ```
 
-   At least set `roles`, the `models` your plans include, and `checks` (your test, lint and build commands: the lead
-   runs them, so review them). If you skip this step, the lead proposes a config on the first run and saves it only
-   after you confirm.
+   At least set `roles`, the `models` your plans include, `checks` (your test, lint and build commands: the gate runs
+   them, so review them; with none, every gate fails) and `protected_paths` (the files that define those checks, such
+   as `package.json`, the `Makefile`, CI workflows and test config, so no task can weaken them). If you skip this
+   step, the lead proposes a config on the first run and saves it only after you confirm.
 
 4. **Agent-specific steps** (only for the agents you use). `sandbox_enforced: true` is your statement that the
    agent's controls work on this machine; the factory cannot prove it, so check first:
@@ -191,19 +197,30 @@ roles:
     code:
       - { agent: codex }
       - { agent: claude, model: sonnet-5.5 }
+    ux: { agent: codex }
     security: { agent: codex }
   tester:
     general: { agent: codex }
     security: { agent: codex }
     e2e: { agent: codex }
-limits: { fix_rounds: 2, question_rounds: 1, peer_timeout_seconds: 1200 }
-checks: [npm test, npm run lint, npm run build]
+limits: { fix_rounds: 2, question_rounds: 1, peer_timeout_seconds: 1200, parallel_tasks: 2 }
+checks: [npm ci --prefer-offline, npm run lint, npm test -- --run, npm run build]
+protected_paths: [package.json, package-lock.json, .github/*, "*.config.*", tsconfig.json]
 ui_paths: ["src/components/**", "src/pages/**"]
 security_paths: ["src/auth/**", "src/api/**"]
+review_routing: { low: 1, medium: 1, high: all }
+delivery: pr
+project:
+  purpose: Invoicing for small businesses
+  users: [signed-out visitor, customer, admin]
+  security_hotspots: [src/auth/, src/api/webhooks/]
+  design_system: [src/ui/tokens.ts, src/components/ui/]
 ```
 
-`advanced` requires testers and allows parallel tasks. A change under `security_paths` adds the security review and
-security tests; one under `ui_paths` adds the UI review (here done by the code reviewers) and e2e tests.
+`advanced` requires testers and allows parallel tasks (here at most two at a time). Low- and medium-risk tasks get one
+independent code reviewer, high-risk ones all; a pull request is opened after you approve the push. A change under
+`security_paths` adds the security review and security tests; one under `ui_paths` adds the UI review (here done by
+the code reviewers) and e2e tests.
 
 ### External models through OpenRouter
 
@@ -245,6 +262,14 @@ Needs `.agent-workflow/factory.secrets.yml` with `providers.openrouter.api_key` 
 | `limits.fix_rounds` | `2` | fix rounds per task before the lead asks you |
 | `limits.question_rounds` | `1` | extra rounds with a separate architect |
 | `limits.peer_timeout_seconds` | `900` | time limit per peer call |
+| `limits.check_timeout_seconds`, `limits.parallel_tasks` | `1800`, `3` | time limit per check command; tasks at once in `advanced` |
+| `checks`, `protected_paths` | `[]` | what the gate runs, and the files no task may change unless its scope names them |
+| `review_routing` | `low: 1, medium: all, high: all` | how many independent code reviewers a task gets by its risk |
+| `always_ask` | payments, auth, migrations, dependencies, CI/deploy config, product decisions | changes you approve before a commit, even with gates off |
+| `delivery` | `commit` | or `pr`: after your push approval, push the branch and open a pull request (never merged by the factory) |
+| `project` | – | purpose, kinds of users, security hot spots, design-system paths: given to reviewers and testers |
+| `dev_ports` | `base: 5100, step: 10` | dev server port per parallel task |
+| `roles.reviewer.ux` | – | a separate UX review (flows, states, copy) next to the UI review (visual consistency) |
 | `spec` | `auto` | spec format: the project's own, else OpenSpec if installed, else the lead asks; or `openspec`, `builtin`, `project` |
 | `spec_dir` | `docs/specs` | where built-in template specs go |
 | `roles.architect.separate_agent` | – | `false` (the lead designs), `true`, or `auto` with `auto_above_tasks` |
@@ -258,15 +283,35 @@ In your project, start the lead agent (inside a Herdr pane for `transport: herdr
 - "Use the software factory to add CSV export to the reports page."
 - "Run a software factory analysis of this project."
 
-The lead validates the config, records which files you have uncommitted (and asks what to do with them), runs your
-`checks` as a baseline, and then works through the stages. It stops and asks you at each gate, when work would leave
-the approved scope, when it needs a new library, when a peer fails without a replacement, and after the fix-round
-limit.
+The lead validates the config, records which files you have uncommitted (and asks what to do with them), runs the
+gate once as a baseline, and then works through the stages. It stops and asks you at each gate, when work would leave
+the approved scope, when it needs a new library, when a peer fails without a replacement, after a task's fix-round
+limit (continue with your guidance, accept it as it is, or drop it), before committing a change listed in
+`always_ask`, and when the base branch moved during the run.
 
-Everything a run does is recorded in `.agent-workflow/runs/<date>-<slug>/`: `state.md` (stage, roles, worktrees: a new
-session can resume from it), `decisions.md` (every accepted and rejected result and finding, with reasons),
-`briefs/` and `results/`. The final report lists, for each requirement, the test that covers it and its result,
-missing coverage, the findings and the checks that were actually run.
+Everything a run does is recorded in its folder:
+
+```text
+.agent-workflow/runs/20270104-093000-csv-export/
+├── state.md        summary, decisions, approvals, worktrees, open questions
+├── state.json      task stages, calls, commits, gates, fix rounds (written only by factory_state.py)
+├── status.html     read-only overview page, written on request
+├── decisions.md    every accepted and rejected result and finding, with reasons
+├── gates/          baseline.md, 01-r0.md, 01-r1.md, final.md: checks and protected files per commit
+├── briefs/         T01-impl-implementer-claude.md, T02-review-reviewer-codex.md, ...
+├── results/        the same names: each peer's answer
+└── feedback-01-1.md  your answer after a task's fix-round limit
+```
+
+To see where a run stands, ask the lead, or run from the project root:
+
+```sh
+python3 /path/to/software-factory/scripts/factory_state.py .agent-workflow/runs/<run> status --html /tmp/run.html
+```
+
+A new session resumes a run from these files: ask the lead to continue the run. The final report lists, for each
+requirement, the test that covers it and its result, missing coverage, the findings and the checks that were actually
+run.
 
 ## Troubleshooting
 
@@ -277,6 +322,8 @@ missing coverage, the findings and the checks that were actually run.
 | `transport: herdr` fails | the lead is not running inside a Herdr pane, or the `herdr` CLI is missing |
 | the Antigravity adapter refuses to run | the deny rules in `~/.gemini/antigravity-cli/settings.json` are missing (setup step 4) |
 | an external agent fails with a secrets error | create `.agent-workflow/factory.secrets.yml` with the key and `chmod 600` it |
+| a gate fails on a protected path | the task changed a file in `protected_paths`; the lead asks for a fix, or allows that one file when the approved scope names it |
+| checks report duplicate or unexpected tests | a tool scans `.agent-workflow/worktrees/`: exclude `.agent-workflow/` in its config (setup step 2) |
 | peers report tests as "not run" | the worktree's dependencies could not be installed, or a tool needs a browser or service the sandbox cannot start; the lead runs or reports them |
 
 ## Files
@@ -290,5 +337,7 @@ missing coverage, the findings and the checks that were actually run.
 | [`assets/factory.example.yml`](assets/factory.example.yml) | the commented example config |
 | [`assets/factory.secrets.example.yml`](assets/factory.secrets.example.yml) | the template for API keys |
 | `scripts/factory_config.py` | `validate` and `resolve ROLE [N]` |
+| `scripts/gate.py` | runs the checks on one commit and fails on protected paths |
+| `scripts/factory_state.py` | the run's task stages; refuses skipped steps; `status --html` |
 | `scripts/run-agent.sh`, `scripts/adapters/`, `scripts/lib/` | the runner, the agent adapters and the secret checks |
 | `scripts/test_*.py` | tests: `python3 -m unittest discover -s scripts -p 'test_*.py'` |
