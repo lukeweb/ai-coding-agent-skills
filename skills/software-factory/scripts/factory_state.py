@@ -4,7 +4,7 @@
 Usage (RUN is the run folder, .agent-workflow/runs/RUN_ID):
   factory_state.py RUN init --base SHA [--kind feature|analysis] [--fix-rounds N] [--config CONFIG]
   factory_state.py RUN add TASK --title TEXT --risk low|medium|high
-  factory_state.py RUN call TASK TNN KIND --by AGENT[:MODEL] [--of code|tests|all]
+  factory_state.py RUN call TASK TNN KIND --by AGENT[:MODEL]
                                                     KIND: impl, test, fix, review (one per peer call of the task)
   factory_state.py RUN accept TASK TNN --commit SHA --from SHA
   factory_state.py RUN reject TASK TNN
@@ -32,11 +32,10 @@ outside. `reviewed` needs a `# Result: COMPLETE` for every registered review and
 `reviewed` or `gate-failed`, and counts one round; past `--fix-rounds` it is refused until `feedback` records the user's answer. Exit 0 on success,
 1 when the move is refused (the message says why), 2 on bad usage.
 
-Independence: `--by` names the entry making the call, which must be an entry of that role in the config `init`
-recorded (default .agent-workflow/factory.yml, read again at each call) (its model empty for the CLI default). A test call, and a review
-of the code (`--of code`, or `all`: the default), is refused when its entry may be the same author as an impl or fix
-call of the task; a review of the tests (`--of tests`, or `all`) and an impl or fix call when it may be the same
-author as a test call. The same agent on another named model is independent (factory_config.same_author).
+`--by` names the entry making the call (its model empty for the CLI default); it must be an entry of the call's role
+in the config `init` recorded (default .agent-workflow/factory.yml, read again at each call). Every call is a separate
+instance, so the same entry may test or review a task another call of it wrote; `status --html` shows who made
+each call.
 """
 
 import html
@@ -48,7 +47,6 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import factory_config  # noqa: E402
-from factory_config import same_author  # noqa: E402
 import tempfile
 import time
 
@@ -203,24 +201,6 @@ def show(by):
     return by[0] + (f":{by[1]}" if by[1] else " (CLI default)")
 
 
-def check_independent(t, kind, by, part):
-    """Refuse a test or review call whose entry may have written what it checks, and code by a test's author."""
-    calls, authors = t["calls"], t.setdefault("by", {})
-    code = [tuple(authors[c]) for c, k in calls.items() if k in ("impl", "fix") and c in authors]
-    tests = [tuple(authors[c]) for c, k in calls.items() if k == "test" and c in authors]
-    if kind in ("impl", "fix"):
-        checked = tests  # tests written before the code: their author may not write the code
-    elif kind == "test":
-        checked = code
-    else:
-        checked = (code if part in ("code", "all") else []) + (tests if part in ("tests", "all") else [])
-    same = sorted({show(a) for a in checked if same_author(a, by)})
-    need(not same, f"{show(by)} may be the author of what " + ("tests this code" if kind in ("impl", "fix")
-                                                              else "it would check")
-         + f" ({', '.join(same)}): choose an entry of another agent or another model" + (", or review only the other part (--of)"
-                                                        if kind == "review" else ""))
-
-
 def cmd_call(run, state, task, call, kind, opts):
     t = task_of(state, task)
     need(CALL.fullmatch(call), "a call id is T plus two or more digits")
@@ -228,11 +208,7 @@ def cmd_call(run, state, task, call, kind, opts):
     m = BY.fullmatch(opts.get("by", ""))
     need(m, "call needs --by AGENT[:MODEL], the entry making the call")
     by = (m.group(1), m.group(2))
-    part = opts.get("of", "all")
-    need(part in ("code", "tests", "all"), "--of is code, tests or all")
-    need(part == "all" or kind == "review", "--of applies to review calls only")
     configured(state, kind, by)
-    check_independent(t, kind, by, part)
     need(all(call not in other["calls"] for other in state["tasks"].values()), f"call {call} is registered already")
     need(t["stage"] not in ("done", "dropped"), f"task {task} is {t['stage']}")
     if kind == "impl":
@@ -250,7 +226,7 @@ def cmd_call(run, state, task, call, kind, opts):
              f"task {task} used its {state['fix_rounds'] + t['budget']} fix rounds: ask the user, then `feedback`")
     t["calls"][call] = kind
     t.setdefault("by", {})[call] = list(by)
-    log(t, f"call {call} {kind} by {show(by)}" + (f" of {part}" if kind == "review" else ""))
+    log(t, f"call {call} {kind} by {show(by)}")
     return f"task {task}: call {call} ({kind}) registered, stage {t['stage']}"
 
 
@@ -409,7 +385,8 @@ def write_html(run, state, out):
     e = html.escape
     rows = []
     for task, t, rounds, nxt in status_rows(state):
-        calls = ", ".join(f"{c} {k}" + ("" if run.result_file(c) else " (no result)") for c, k in t["calls"].items())
+        calls = ", ".join(f"{c} {k}" + (f" by {show(tuple(t['by'][c]))}" if c in t.get("by", {}) else "")
+                          + ("" if run.result_file(c) else " (no result)") for c, k in t["calls"].items())
         gate = t["gate"]["verdict"] if t.get("gate") else ""
         rows.append(f"<tr class='{e(t['stage'])}'><td>{e(task)}</td><td>{e(t['title'])}</td><td>{e(t['stage'])}</td>"
                     f"<td>{e(t['risk'])}</td><td>{e(gate)}</td><td>{e(rounds)}</td><td>{e(calls)}</td>"

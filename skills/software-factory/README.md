@@ -31,12 +31,13 @@ idea check (you decide) → spec (you approve) → design + design review
 | **Tester** | tests from outside, before and after the code: general, regression, security, performance, e2e; optional in `simple` | writing peer |
 | **Reviewer** | independent, read-only review: design, spec, code, UI, security, fixes, the whole change | read-only peer |
 
-Nobody reviews or tests their own work. A reviewer or tester is independent when it is another agent, or the same
-agent on another model: code written by `claude` `sonnet-5.6` can be reviewed by `codex` or by `claude` `opus-5.6`, not
-by another `claude` `sonnet-5.6` process. An entry without a model uses the CLI's default, which may be any model of
-that agent, so it is not independent of that agent. The config check refuses a setup that cannot meet this, and the
-run's state script refuses a review or test call by a possible author. Different agents catch more than different
-models of one agent: mix them where you can.
+Nobody reviews or tests their own work. Every reviewer and tester call is a separate instance: its own process or
+subagent, with a fresh context and only its brief. So code written by `claude` `sonnet-5.6` may be tested and reviewed
+by another `claude` `sonnet-5.6` call, as well as by `claude` `opus-5.6` or `codex`. The lead never reviews or tests.
+The exception is design: the lead's and the architect's designs and specs are reviewed by another agent, or the same
+agent on another named model (an entry without a model uses the CLI's default, which may be the same model). The
+config check refuses a setup without such a reviewer. A fresh instance of the same model shares its blind spots:
+another model or agent catches more, so mix them where you can; the lead prefers them when configured.
 
 Every peer runs through the skill's runner, as a background process or in a visible Herdr pane. The runner gives it a
 clean environment, denies it secret files (`.env`, keys, credentials, `factory.secrets.yml`), refuses briefs and
@@ -136,8 +137,9 @@ to set up but has none of these protections.
    never prints a key, and does not check logins or sandboxes. `check_agents.py` does: it makes one small real call
    per peer entry (a read, or for a writing role a write in a temporary worktree plus an attempt to write outside it,
    which must fail) and prints PASS or FAIL per call (`--only AGENT` to check one). The gate runs your `checks` where
-   tasks will run them; its report says which failed and why. The lead runs the same baseline at the start of every
-   run.
+   tasks will run them; its report says which failed and why. To try a changed config before you save it, give both
+   scripts its path: `validate draft.yml`, `gate.py ... --config draft.yml`. The lead runs the same baseline at the
+   start of every run.
 
 ## Example configurations
 
@@ -196,8 +198,8 @@ checks: [npm ci --prefer-offline, npm test, npm run lint]
 ```
 
 The lead gives simple tasks to Haiku (as its own subagent: quick, but without the runner's sandbox), hard ones to
-Opus, and some to Codex. Each task is tested and reviewed by entries independent of its author: Codex for Claude's
-code; Claude Sonnet for Codex's code and tests.
+Opus, and some to Codex. The lead prefers a tester and reviewers of another agent or model than the task's author:
+Codex for Claude's code, Claude Sonnet for Codex's code and tests.
 
 ### Claude only: models review each other
 
@@ -217,8 +219,8 @@ roles:
 checks: [npm ci --prefer-offline, npm test]
 ```
 
-Every entry is a separate Claude process. Sonnet writes the code, Opus tests and reviews it, and Sonnet reviews what
-Opus wrote (the lead's design and the tests). Independent by the rule, but one vendor: a second agent catches more.
+Every entry is a separate Claude process. Sonnet writes the code, Opus tests and reviews it, and Sonnet reviews the
+lead's design (an Opus design needs another model). One vendor: a second agent catches more.
 
 ### Advanced: separate architect, split testers and reviewers, Herdr panes
 
@@ -367,7 +369,7 @@ run.
 
 | Problem | Cause and fix |
 | --- | --- |
-| `validate` reports "no independent reviewer" or "no independent … tester" | add a reviewer or tester of another agent, or of the same agent on another named model, than the entry it would check |
+| `validate` reports "no independent design reviewer" | the lead's or the architect's design needs a reviewer of another agent, or of the same agent on another named model: add one to `roles.reviewer` |
 | `check_agents.py` reports FAIL | the line says why: not logged in, a missing sandbox tool, or a write outside the worktree that succeeded (then do not use that agent as a writing peer) |
 | the baseline gate fails but the checks pass in your project folder | a check needs something a fresh worktree lacks: installed dependencies (add the install command first) or a gitignored local file such as `.env` (make the check work without it) |
 | the gate reports "tracked files changed by the checks" or files it does not ignore | a check rewrites files (`--fix`, snapshot or lockfile updates) or writes output Git does not ignore: change the check or `.gitignore` |
@@ -391,7 +393,7 @@ run.
 | [`assets/factory.secrets.example.yml`](assets/factory.secrets.example.yml) | the template for API keys |
 | `scripts/factory_config.py` | `validate` and `resolve ROLE [N]` |
 | `scripts/gate.py` | runs the checks on one commit and fails on protected paths |
-| `scripts/factory_state.py` | the run's task stages; refuses skipped steps and a review or test by a possible author; `status --html` |
+| `scripts/factory_state.py` | the run's task stages and who made each call; refuses skipped steps; `status --html` |
 | `scripts/check_agents.py` | one real call per peer entry: login, result format, write boundary |
 | `scripts/run-agent.sh`, `scripts/adapters/`, `scripts/lib/` | the runner, the agent adapters and the secret checks |
 | `scripts/test_*.py` | tests: `python3 -m unittest discover -s scripts -p 'test_*.py'` |

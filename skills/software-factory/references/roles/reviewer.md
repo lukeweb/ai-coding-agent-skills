@@ -5,11 +5,12 @@ spec, a task's change, its UI or security, the fixes of earlier findings, or the
 
 ## Who uses this file
 
-A reviewer is always an agent separate from the lead and from the author of what it reviews, on the model its entry
-names: a CLI process started by the runner in read mode, a text-only API agent (`engine: api`) that sees only what the
-brief contains, or, with `subagent: true`, the lead's own subagent. The lead appends this file to each review brief
-without reading it; the reviewer follows all of it. A split reviewer (`code`, `ui`, `ux`, `security`) gives the UI, UX
-and security kinds their own agents; every other kind goes to the code reviewer.
+A reviewer is always a separate call from the lead and from the author of what it reviews (a fresh context and only
+its brief; for a design or spec, also another agent or model than its author), on the model its entry names: a CLI
+process started by the runner in read mode, a text-only API agent (`engine: api`) that sees only what the brief
+contains, or, with `subagent: true`, the lead's own subagent. The lead appends this file to each review brief without
+reading it; the reviewer follows all of it. A split reviewer (`code`, `ui`, `ux`, `security`) gives the UI, UX and
+security kinds their own agents; every other kind goes to the code reviewer.
 
 ## Input
 

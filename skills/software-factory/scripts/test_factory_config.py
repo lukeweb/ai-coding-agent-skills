@@ -205,9 +205,9 @@ class Invalid(unittest.TestCase):
         self.assertEqual(cfg.errors, [], cfg.errors)
         self.assertEqual(cfg.resolve("reviewer.ux", 1)[0], "antigravity")
         self.assertEqual(cfg.resolve("reviewer.ui", 1)[0], "codex")
-        self.assertError(config(roles__reviewer={"code": {"agent": "codex"}, "ux": {"agent": "claude",
-                                                                                    "model": "sonnet-5.5"}}),
-                         "no independent ux reviewer")
+        # a separate instance of the implementer's own entry may review UX too
+        self.assertEqual(config(roles__reviewer={"code": {"agent": "codex"}, "ux": {"agent": "claude",
+                                                                                    "model": "sonnet-5.5"}}).errors, [])
 
     def test_model_not_in_agent_list(self):
         self.assertError(config(roles__lead={"agent": "claude", "model": "haiku-5.5"}), "not in agents.claude.models")
@@ -224,9 +224,9 @@ class Invalid(unittest.TestCase):
     def test_split_reviewer_needs_code(self):
         self.assertError(config(roles__reviewer={"ui": {"agent": "codex"}}), "needs roles.reviewer.code")
 
-    def test_no_self_review(self):
-        cfg = config(roles__reviewer={"agent": "claude"})
-        self.assertError(cfg, "no independent code reviewer")
+    def test_lead_design_needs_another_agent_or_model(self):
+        # the lead (claude opus-5.6) designs; claude with no model may be opus-5.6
+        self.assertError(config(roles__reviewer={"agent": "claude"}), "no independent design reviewer")
 
     def test_peer_needs_sandbox(self):
         cfg = config(agents__codex={"sandbox_enforced": False, "models": []})
@@ -300,7 +300,7 @@ class Invalid(unittest.TestCase):
         self.assertError(cfg, "cannot write as a peer")  # antigravity is read-only
         cfg = config(roles__tester={"general": {"agent": "codex"}, "e2e": {"agent": "claude", "model": "sonnet-5.5"},
                                     "regression": {"agent": "codex", "subagent": False}})
-        self.assertError(cfg, "no independent e2e tester for implementer claude sonnet-5.5")
+        self.assertEqual(cfg.errors, [], cfg.errors)  # the implementer's own entry may test as a separate instance
         cfg = config(roles__tester={"general": {"agent": "codex"}, "regression": {"agent": "codex"}},
                      roles__reviewer=[{"agent": "codex"}, {"agent": "antigravity", "model": "hydrogen-high"}])
         self.assertEqual(cfg.errors, [], cfg.errors)
@@ -324,22 +324,13 @@ class Invalid(unittest.TestCase):
         with self.assertRaises(KeyError):
             cfg.resolve("reviewer.style", 1)
 
-    def test_tests_need_a_reviewer_other_than_their_tester(self):
-        # implementer claude, tester codex, only reviewer codex: nobody may review codex's tests
-        self.assertError(config(roles__tester={"agent": "codex"}),
-                         "no independent reviewer for tests written by tester codex")
-        cfg = config(roles__tester={"agent": "codex"},
-                     roles__reviewer=[{"agent": "codex"}, {"agent": "antigravity", "model": "hydrogen-high"}])
+    def test_code_and_tests_count_every_separate_call_as_independent(self):
+        # the same entry implements, tests and reviews: each call is its own instance with a fresh context
+        cfg = config(roles__tester={"agent": "claude", "model": "sonnet-5.5"},
+                     roles__reviewer=[{"agent": "claude", "model": "sonnet-5.5", "subagent": True},
+                                      {"agent": "codex"}])
         self.assertEqual(cfg.errors, [], cfg.errors)
-
-    def test_tester_independent_per_type(self):
-        # the implementer is claude (BASE): a type whose only tester is claude is not independent
-        self.assertError(config(roles__tester={"agent": "claude", "model": "sonnet-5.5"}),
-                         "no independent general tester for implementer claude sonnet-5.5")
-        cfg = config(roles__tester={"general": {"agent": "codex"}, "security": {"agent": "claude",
-                                                                               "model": "sonnet-5.5"}})
-        self.assertError(cfg, "no independent security tester for implementer claude")
-        self.assertFalse(any("general tester" in e for e in cfg.errors))
+        self.assertEqual(config(roles__tester={"agent": "codex"}).errors, [])  # codex tests, codex reviews
 
     def test_malformed_values_are_errors_not_crashes(self):
         self.assertError(config(agents__codex={"sandbox_enforced": True, "models": [["x"]]}), "is not a model name")
@@ -351,41 +342,30 @@ class Invalid(unittest.TestCase):
         self.assertEqual(config(limits={"peer_timeout_seconds": 300}).resolve("reviewer", 1)[4], 300)
         self.assertError(config(limits={"peer_timeout_seconds": 0}), "from 1 to 86400")
 
-    def test_same_agent_on_another_model_is_independent(self):
-        # implementer claude sonnet-5.5 (BASE): claude opus-5.6 may review and test it, also as a subagent
-        cfg = config(roles__reviewer=[{"agent": "claude", "model": "opus-5.6"}],
-                     roles__tester={"agent": "claude", "model": "opus-5.6", "subagent": True},
-                     roles__architect={"agent": "claude", "model": "sonnet-5.5"})
-        self.assertError(cfg, "no independent reviewer for tests written by tester claude opus-5.6")
-        cfg = config(roles__reviewer=[{"agent": "claude", "model": "opus-5.6"},
-                                      {"agent": "claude", "model": "sonnet-5.5"}],
-                     roles__tester={"agent": "claude", "model": "opus-5.6", "subagent": True},
-                     roles__architect={"agent": "claude", "model": "sonnet-5.5"})
-        self.assertEqual(cfg.errors, [], cfg.errors)
-
-    def test_same_agent_same_model_is_not_independent(self):
-        self.assertError(config(roles__reviewer={"agent": "claude", "model": "sonnet-5.5", "subagent": True}),
-                         "no independent code reviewer for implementer claude sonnet-5.5")
+    def test_designs_need_another_agent_or_model(self):
+        # an architect on claude sonnet-5.5 with only that entry reviewing: not independent of its design
+        self.assertError(config(roles__reviewer=[{"agent": "claude", "model": "sonnet-5.5"}],
+                                roles__architect={"agent": "claude", "model": "sonnet-5.5"}),
+                         "no independent design reviewer for claude sonnet-5.5")
+        self.assertEqual(config(roles__reviewer=[{"agent": "claude", "model": "opus-5.6"}],
+                                roles__architect={"agent": "claude", "model": "sonnet-5.5"}).errors, [])
         # the lead designs (no architect): a reviewer on the lead's model is not independent of the design
         self.assertError(config(roles__reviewer=[{"agent": "claude", "model": "opus-5.6"}],
                                 roles__implementer={"agent": "codex"}),
                          "no independent design reviewer for claude opus-5.6")
+        # auto: the lead or the architect may design, so both need an independent reviewer
+        self.assertError(config(roles__architect={"separate_agent": "auto", "agents": [{"agent": "codex"}]},
+                                roles__reviewer=[{"agent": "codex"}]),
+                         "no independent design reviewer for codex")
 
     def test_cli_default_model_may_be_the_same(self):
-        # an unnamed model may be the CLI default of the named one: not independent of the same agent
-        self.assertError(config(roles__implementer=[{"agent": "codex"}],
-                                roles__reviewer=[{"agent": "codex"}, {"agent": "claude", "model": "sonnet-5.5"}],
-                                roles__tester={"agent": "codex"}),
-                         "no independent general tester for implementer codex (CLI default)")
         from factory_config import same_author
         self.assertTrue(same_author(("claude", None), ("claude", "opus-5.6")))
         self.assertTrue(same_author(("claude", "opus-5.6"), ("claude", "opus-5.6")))
         self.assertFalse(same_author(("claude", "sonnet-5.5"), ("claude", "opus-5.6")))
         self.assertFalse(same_author(("codex", None), ("claude", None)))
-
-    def test_split_ui_reviewer_must_be_independent(self):
-        cfg = config(roles__reviewer={"code": {"agent": "codex"}, "ui": {"agent": "claude"}})
-        self.assertTrue(any("no independent ui reviewer for implementer claude" in e for e in cfg.errors), cfg.errors)
+        self.assertError(config(roles__architect={"agent": "codex"}, roles__reviewer={"agent": "codex"}),
+                         "no independent design reviewer for codex (CLI default)")
 
     def test_spec_values_and_spec_dir(self):
         self.assertEqual(config(spec="project", spec_dir="docs/specs").errors, [])

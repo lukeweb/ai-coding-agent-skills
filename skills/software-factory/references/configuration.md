@@ -55,7 +55,7 @@ size, risk and strengths (`roles/lead.md`, *Assigning tasks*).
 | `lead` | yes | exactly one | – |
 | `architect` | no: without it the lead is the architect | see *Architect* | feature run: each drafts independently, the lead compares and merges; analysis run: each analyses different capabilities |
 | `implementer` | yes | one or a list | the lead shares tasks among them, one implementer per task |
-| `reviewer` | yes | one, a list, or split by type | each part of a task is reviewed by independent entries (not its author's agent on the same model), as many as `review_routing` gives; the lead merges findings (`roles/lead.md`, *Reviews*) |
+| `reviewer` | yes | one, a list, or split by type | each task is reviewed by as many entries as `review_routing` gives, each a separate call; the lead prefers entries of another agent or model than the author; the lead merges findings (`roles/lead.md`, *Reviews*) |
 | `tester` | `advanced` only; optional in `simple` | one, a list, or split by type | see *Tester* |
 
 ### Architect
@@ -96,9 +96,8 @@ tester:                         # or split by type; each one entry or a list
   e2e: { agent: claude, model: sonnet-5.6 }
 ```
 
-A tester is a write role (own worktree). For every type, some tester entry must be independent of each implementer
-entry, and some code reviewer of each tester entry (a tester's tests are reviewed like code). *Independent* is defined
-under *Validation*.
+A tester is a write role (own worktree). Each tester call is a separate instance, so any tester entry may test any
+task, also one written by its own agent and model; a tester's tests are reviewed like code.
 `roles.test_author` is an error that names `roles.tester`.
 
 Address an entry as `ROLE N` (1-based), for example `factory_config.py resolve reviewer.code 2` or
@@ -172,15 +171,13 @@ authenticated request to `/responses`. A real OpenRouter call and a full Codex-e
 - `subagent` is a boolean, not allowed on `lead`, and `true` only with the lead's agent; a subagent is a warning (it
   runs with the lead's permissions). `strengths` and `model_strengths` hold lists of strings, for the agent's own
   models.
-- Independence, judged by entry: an entry is independent of an author when it is another agent, or the same agent on
-  another named model (`claude` `opus-5.6` may review `claude` `sonnet-5.6`). The same agent on the same model, or
-  with no model on either side (the CLI default may be that model), is not independent; a subagent counts as the
-  entry it names, and the lead as its own entry when it designs. Every implementer entry and every designer (the
-  architect, or the lead without one) has an independent code reviewer, and so does every implementer for each
-  configured `ui`, `ux` and `security` review; every implementer has, for each test type, an independent tester, and
-  every tester an independent code reviewer (when testers are configured). At run time `factory_state.py call --by`
-  refuses a test or review by a possible author; if the lead cannot find an independent entry, it stops and asks
-  the user.
+- Independence: every reviewer and tester call is a separate instance (its own process or subagent, a fresh context,
+  only its brief), so for code and tests any entry is independent, also on the author's agent and model; the lead
+  never reviews or tests. Designs and specs are the exception: every designer (the architect entries, the lead
+  without one, both with `auto`) needs a code reviewer that is another agent, or the same agent on another named
+  model; an entry with no model (the CLI default) may be that model, and a subagent counts as the entry it names. At
+  run time `factory_state.py call --by` records which entry made each call and refuses one that is not an entry of
+  the call's role.
 
 The script cannot check that a CLI really enforces its sandbox, that a model is still offered, or that the user gave
 an approval.

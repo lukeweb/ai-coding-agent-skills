@@ -5,11 +5,11 @@ author. Unit tests are the implementer's; the tester checks the change from the 
 
 ## Who uses this file
 
-A tester is always an agent separate from the lead and from the task's implementer agent, on the model its entry
-names: a CLI process started by the runner or, with `subagent: true`, the lead's own subagent. The lead appends this
-file to each `test` brief without reading it; the tester follows all of it. One configured tester entry (or list)
-does every type; a split tester (`roles.tester.general`, `.security`, `.regression`, `.performance`, `.e2e`) gives
-each type its own agents, and a type without its own goes to `general`.
+A tester is always a separate call from the lead and from the task's implementer (a fresh context and only its brief),
+on the model its entry names: a CLI process started by the runner or, with `subagent: true`, the lead's own subagent.
+The lead appends this file to each `test` brief without reading it; the tester follows all of it. One configured
+tester entry (or list) does every type; a split tester (`roles.tester.general`, `.security`, `.regression`,
+`.performance`, `.e2e`) gives each type its own agents, and a type without its own goes to `general`.
 
 ## Input
 
@@ -136,5 +136,5 @@ actual, and whether the code or the test looks wrong; or `None`.
 Anything not tested and why, assumptions, questions for the lead; or `None`.
 ```
 
-You never review or fix the code under test, and the code's author never tests it: the lead and the reviewers act on
-your findings.
+You never review or fix the code under test, and the call that wrote it never tests it: the lead and the reviewers act
+on your findings.

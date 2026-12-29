@@ -61,10 +61,11 @@ Agents exchange work only through self-contained brief and result files, via `sc
 ## Rules
 
 - Only the lead talks to the user and decides.
-- No entry reviews or tests its own work. Independent means another agent, or the same agent on another named model
-  (a `claude` `opus-5.6` reviewer for `claude` `sonnet-5.6` code); a subagent counts as the entry it names, and the
-  CLI default model as possibly any model of its agent. `factory_state.py call --by` refuses a possible author. If no
-  independent reviewer is available, stop and ask the user.
+- No call reviews or tests its own work, and the lead never reviews or tests. Every reviewer and tester call is a
+  separate instance (its own process or subagent, a fresh context, only its brief), so it is independent of the code
+  and tests it checks even on the author's agent and model. The lead's and the architect's designs and specs are the
+  exception: their reviewer is another agent, or the same agent on another named model (no model: possibly the same).
+  Prefer another agent or model where one is configured. If no reviewer is available, stop and ask the user.
 - A required role without an agent stops the run; never substitute silently.
 - The lead runs tests, lint and build through the gate (`scripts/gate.py`): the configured `checks` on one commit
   (none configured fails), failing on changes to `protected_paths`; only real exit codes count. No tester or reviewer

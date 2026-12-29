@@ -196,8 +196,8 @@ the reason in `state.md`:
 | `performance` | the spec has performance criteria, or the task fixes an analysis `P` item |
 | `e2e` | the change touches `ui_paths`, or the spec describes user flows the task changes |
 
-Resolve each type with `factory_config.py resolve tester.TYPE [N]`; it must not be a possible author of the task's
-code (*Reviews*, *Eligible*), so choose the task's implementer and testers together. Append
+Resolve each type with `factory_config.py resolve tester.TYPE [N]`; prefer an entry of another agent or model than
+the task's implementer (*Reviews*, *Eligible*). Append
 `references/roles/tester.md` to every `test` brief without reading it, and name the type, the phase, the criteria with
 IDs, the files in scope (shared fixtures included only when the tester may change them) and, after the code, which
 tests the implementer wrote.
@@ -229,11 +229,12 @@ Each review is one call with its own `TNN`, a review kind and `references/roles/
 reading it; record `TNN reviews TMM` in `state.md`. Resolve the entries with `factory_config.py resolve
 reviewer.KIND [N]` (`design`, `spec`, `code`, `ui`, `security`, `fix`, `final`).
 
-- **Eligible:** an entry that is not a possible author of what it reviews: another agent, or the same agent on another
-  model. An entry with no model (the CLI default) may be any model of its agent, so it is not independent of that
-  agent; neither are you of your own design on your model. A task's change has parts by different entries (the
-  implementer's code, each tester's tests): list the authors in the brief; each reviewer reviews only the parts it is
-  eligible for (`--of`), and every part needs at least one eligible reviewer. None eligible: stop and ask the user.
+- **Eligible:** for code and tests, every entry: each call is a separate instance with a fresh context, also on the
+  author's agent and model. Prefer entries of another agent or model than the author where configured (a fresh
+  instance of the same model shares its blind spots), and say in the final report which checks the author's own
+  model did. Designs and specs (yours, or the architect's) only by another agent, or the same agent on another named
+  model; an entry with no model (the CLI default) may be that model. List the authors of a task's parts (the
+  implementer's code, each tester's tests) in the brief. None eligible: stop and ask the user.
 - **Which and how many:** `code` for every task, by as many eligible entries as `review_routing` gives for the
   task's risk (a number, or `all`), taken in the order they are listed; every part still needs one eligible reviewer,
   so take more when the parts have different authors. A risk you raise during the run (a finding, a change touching
@@ -279,9 +280,8 @@ Read `references/handoff-protocol.md` and `references/adapters.md` before the fi
    `agent=A model=M subagent=B transport=T timeout=S engine=E provider=P base_url=U wire_api=W`.
    `subagent=true`: follow *Running a subagent* instead of steps 3–4; steps 2 and 5 still apply.
 2. Register the call for its task: `factory_state.py RUN call TASK TNN impl|test|fix|review --by A[:MODEL]`, the
-   entry's agent and short model name (none for the CLI default), and for a review `--of code|tests` when it covers
-   one part only (*Reviews*). The script refuses an entry that is not one of that role in `factory.yml` and a test or
-   review by a possible author. Design and spec reviews
+   entry's agent and short model name (none for the CLI default). The script refuses an entry that is not one of
+   that role in `factory.yml`. Design and spec reviews
    belong to no task. Write a self-contained brief `briefs/TNN-TYPE-ROLE-AGENT.md`: task, context (paths, not
    contents), scope, constraints, expected output, and the role's file from `references/roles/`, appended with a shell
    command. Never include secrets.
@@ -317,7 +317,7 @@ clean environment and secret checks, and not in a Herdr pane.
    tell the user that the result was discarded.
 5. The primary tree's status must be unchanged. If it changed, stop and tell the user; do not undo it yourself.
 6. Continue as for a peer's result. A subagent counts as the entry it names (agent and model), like a CLI process:
-   independent of an author on another model, not of one on its own model.
+   a separate instance for code and tests; for a design, independent only on another model than its author's.
 
 ## Stop and ask the user
 A declined idea; work outside the approved scope; a library not on the approved list; a failed peer with no

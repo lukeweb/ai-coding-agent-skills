@@ -113,11 +113,13 @@ roles:
     - { agent: claude, model: opus-5.6 } # separate claude process: hard tasks
     - { agent: claude, model: sonnet-5.6 } # or add subagent: true
 
-  # Required. One entry or a list. A reviewer must be independent of what it
-  # reviews: another agent, or the same agent on another model (claude
-  # sonnet-5.6 may review claude opus-5.6 code, not its own). An empty model
-  # is the CLI default and may be any model of that agent. review_routing
-  # sets how many independent entries review a task; the lead merges findings.
+  # Required. One entry or a list. Every review is a separate call with a
+  # fresh context, so any entry may review code and tests, also the author's
+  # own agent and model; the lead prefers another agent or model. Designs (the
+  # lead's or the architect's) need a reviewer of another agent or another
+  # named model (an empty model is the CLI default and may be the same).
+  # review_routing sets how many entries review a task; the lead merges
+  # findings.
   reviewer:
     - { agent: codex } # empty model = CLI default; reviews claude's code
     - { agent: claude, model: sonnet-5.6 } # codex's tests, claude opus-5.6 code
@@ -133,15 +135,15 @@ roles:
   #   security: { agent: codex }
 
   # Optional in simple, required in advanced. Tests each task from outside,
-  # before and after the code; independent of the task's implementer (another
-  # agent or another model).
+  # before and after the code, each call a separate instance; the lead prefers
+  # another agent or model than the task's implementer.
   # One entry or a list does every test type:
   # tester:
   #   - { agent: codex }
   # ...or split by type; general is required and takes every type without
   # its own entries; security runs on security_paths, e2e on ui_paths:
   tester:
-    general: { agent: codex } # independent of both claude implementers
+    general: { agent: codex } # another agent than both claude implementers
   #   regression:  { agent: codex }
   #   security:    { agent: codex }
   #   performance: { agent: codex }

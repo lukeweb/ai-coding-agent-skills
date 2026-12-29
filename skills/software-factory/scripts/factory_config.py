@@ -493,40 +493,18 @@ class Config:
             self.err(f"agent {agent}: {e}")
 
     def _check_independence(self):
-        """An entry is independent of an author unless it may be the same model of the same agent (same_author)."""
-        def free(pool, author):
-            return [e for e in pool if not same_author(e, author)]
-
-        def name(entry):
-            return entry[0] + (f" {entry[1]}" if entry[1] else " (CLI default)")
-
-        hint = "add one with another agent, or the same agent on another model"
-        code_reviewers = self.entries.get("reviewer", self.entries.get("reviewer.code", []))
-        implementers = list(dict.fromkeys(self.entries["implementer"]))
-        for author in implementers:
-            if not free(code_reviewers, author):
-                self.err(f"no independent code reviewer for implementer {name(author)}; {hint}")
-            for kind in OWN_REVIEWERS:
-                typed = self.entries.get(f"reviewer.{kind}", [])
-                if typed and not free(typed, author):
-                    self.err(f"no independent {kind} reviewer for implementer {name(author)}; {hint}")
+        """Code and tests: every separate call is independent (its own process or subagent, a fresh context), also on
+        the same agent and model, so any configured reviewer or tester will do. Designs and specs, by the lead or an
+        architect, need a code reviewer that is not a possible author (same_author)."""
+        reviewers = self.entries.get("reviewer", self.entries.get("reviewer.code", []))
         designers = list(self.entries.get("architect", [])) or [(self.lead_agent, self.lead_model)]
         if self.architect_separate == "auto":
             designers.append((self.lead_agent, self.lead_model))
         for author in dict.fromkeys(designers):
-            if not free(code_reviewers, author):
-                self.err(f"no independent design reviewer for {name(author)}; {hint}")
-        for kind in TEST_TYPES:
-            key = self.tester_key(kind)
-            if key is None:
-                continue
-            for author in implementers:
-                if not free(self.entries[key], author):
-                    self.err(f"no independent {kind} tester for implementer {name(author)}; {key}: {hint}")
-        testers = dict.fromkeys(e for k, v in self.entries.items() if k.split(".")[0] == "tester" for e in v)
-        for author in testers:
-            if not free(code_reviewers, author):
-                self.err(f"no independent reviewer for tests written by tester {name(author)}; {hint}")
+            if not [e for e in reviewers if not same_author(e, author)]:
+                who = author[0] + (f" {author[1]}" if author[1] else " (CLI default)")
+                self.err(f"no independent design reviewer for {who}; the lead's and the architect's designs need a "
+                         "reviewer of another agent, or of the same agent on another model")
 
     def reviewer_key(self, kind):
         """The entries that do review KIND: ui, ux and security their own if split, every other kind the code
@@ -575,9 +553,9 @@ class Config:
 
 
 def same_author(a, b):
-    """True when entries a and b, (agent, model), may be the same author: the same agent on the same model, or on
-    a model that is not named (the CLI's default may be that model). Another model of the same agent is independent;
-    a subagent counts as the entry it names."""
+    """True when entries a and b, (agent, model), may be the same author of a design: the same agent on the same
+    model, or on a model that is not named (the CLI's default may be that model). Used only for the lead's and the
+    architect's designs and specs; code and tests count every separate call as independent."""
     return a[0] == b[0] and (a[1] is None or b[1] is None or a[1] == b[1])
 
 

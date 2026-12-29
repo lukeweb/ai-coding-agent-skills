@@ -159,6 +159,14 @@ class Gate(unittest.TestCase):
         self.assertIn("Warnings in passing checks: check 1", text)
         self.assertIn("unused variable", text)
 
+    def test_repeated_warnings_are_collapsed(self):
+        self.write_config("checks: ['for i in 1 2 3; do echo \"warning: workspaces\"; done; echo \"warning: other\"']\n")
+        self.assertEqual(self.gate().returncode, 0)
+        text = self.report()
+        self.assertIn("warning: workspaces (x3)", text)
+        self.assertEqual(text.split("## Warnings of check 1")[1].count("warning: workspaces"), 1)
+        self.assertIn("4 lines, 2 different", text)
+
     def test_baseline_has_no_protected_range(self):
         self.write_config("checks: ['true']\nprotected_paths: ['package.json']\n")
         res = sh(self.root, sys.executable, GATE, self.root, "HEAD", self.out, "--config", self.config)
@@ -336,30 +344,20 @@ class State(unittest.TestCase):
         self.ok("resume")
         self.refused("resume", text="not waiting")
 
-    def test_review_and_test_calls_must_be_independent(self):
+    def test_the_same_entry_may_test_and_review_in_separate_calls(self):
         self.ok("call", "01", "T01", "impl")  # claude:sonnet-5.5
-        self.refused("call", "01", "T02", "test", "--by", "claude:sonnet-5.5", text="may be the author")
-        self.refused("call", "01", "T02", "test", "--by", "claude", text="may be the author")  # CLI default
-        self.refused("call", "01", "T02", "test", "--by", "codex", "--of", "code", text="review calls only")
         self.refused("call", "01", "T02", "test", "--by", "", text="--by AGENT")
-        self.ok("call", "01", "T02", "test", "--by", "claude:opus-5.6")
-        self.ok("call", "01", "T03", "test", "--by", "codex")
+        self.ok("call", "01", "T02", "test", "--by", "claude:sonnet-5.5")
         self.to_gated_and_applied("T01")
-        self.refused("call", "01", "T04", "review", "--by", "codex", text="codex (CLI default)")  # wrote tests
-        self.ok("call", "01", "T04", "review", "--by", "codex", "--of", "code")
-        self.refused("call", "01", "T05", "review", "--by", "claude:opus-5.6", text="claude:opus-5.6")  # tests T02
-        self.ok("call", "01", "T05", "review", "--by", "claude:haiku-5.5")
+        self.ok("call", "01", "T03", "review", "--by", "claude:sonnet-5.5")
+        with open(os.path.join(self.run_dir, "state.json")) as f:
+            self.assertEqual(json.load(f)["tasks"]["01"]["by"]["T03"], ["claude", "sonnet-5.5"])
 
     def test_by_must_be_a_configured_entry_of_the_role(self):
         self.ok("call", "01", "T01", "impl")  # claude:sonnet-5.5
         self.refused("call", "01", "T02", "test", "--by", "claude:haiku-5.5", text="not a roles.tester entry")
         self.refused("call", "01", "T02", "test", "--by", "openrouter:qwen/qwen3", text="not a roles.tester entry")
         self.refused("call", "01", "T02", "impl", "--by", "codex", text="not a roles.implementer entry")
-
-    def test_code_author_may_not_have_written_the_tests(self):
-        self.ok("call", "01", "T01", "test", "--by", "claude:opus-5.6")  # tests before the code
-        self.refused("call", "01", "T02", "impl", "--by", "claude:opus-5.6", text="tests this code")
-        self.ok("call", "01", "T02", "impl", "--by", "claude:sonnet-5.5")
 
     def to_gated_and_applied(self, call):
         self.result(call)

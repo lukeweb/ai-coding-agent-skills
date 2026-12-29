@@ -200,8 +200,13 @@ def main(argv):
             lines += ["", f"## Output of check {i} (last {TAIL} lines)", "", "```text", tail, "```"]
         elif warnings_in(output):
             found = warnings_in(output)
-            lines += ["", f"## Warnings of check {i} ({len(found)} lines, first {WARN_LINES})", "", "```text",
-                      *found[:WARN_LINES], "```"]
+            counts = {}
+            for line in found:  # repeated lines once, with a count
+                counts[line.strip()] = counts.get(line.strip(), 0) + 1
+            unique = list(counts)
+            shown = [f"{line} (x{counts[line]})" if counts[line] > 1 else line for line in unique[:WARN_LINES]]
+            lines += ["", f"## Warnings of check {i} ({len(found)} lines, {len(unique)} different, first "
+                          f"{WARN_LINES})", "", "```text", *shown, "```"]
     out = os.path.abspath(args["out"])
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
