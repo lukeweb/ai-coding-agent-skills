@@ -409,6 +409,29 @@ class Invalid(unittest.TestCase):
         self.assertIn("limits: parallel_tasks=2, design_rounds=2, fix_rounds=2", res.stdout)
         self.assertIn("warning: limits.parallel_tasks is 2", res.stderr)
 
+    def test_peer_skills(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = os.getcwd()
+            os.chdir(tmp)
+            try:
+                os.makedirs("skills/unit-testing")
+                open("skills/unit-testing/SKILL.md", "w").close()
+                cfg = config(peer_skills={"tester": ["skills/unit-testing/SKILL.md"], "implementer": ["missing.md"]})
+                open(".env", "w").close()
+                os.symlink(".env", "notes.md")
+                os.symlink("/etc/hostname", "host.md")
+                self.assertError(config(peer_skills={"tester": ["notes.md"]}), "notes.md leads to a secret file")
+                self.assertError(config(peer_skills={"tester": ["host.md"]}), "host.md leads outside the project")
+            finally:
+                os.chdir(cwd)
+        self.assertEqual(cfg.errors, [])
+        self.assertEqual(cfg.peer_skills["tester"], ["skills/unit-testing/SKILL.md"])
+        self.assertTrue(any("peer_skills.implementer: missing.md not found" in w for w in cfg.warnings))
+        self.assertError(config(peer_skills={"lead": ["a.md"]}), "unknown role peer_skills.lead")
+        self.assertError(config(peer_skills={"tester": "a.md"}), "must be a list of file paths")
+        self.assertError(config(peer_skills={"tester": ["../a.md"]}), "relative path inside the project")
+        self.assertError(config(peer_skills={"tester": [".env"]}), ".env is a secret file")
+
     def test_limits_must_be_at_least_one(self):
         self.assertError(config(limits={"design_rounds": 0}), "limits.design_rounds must be at least 1")
         self.assertError(config(limits={"parallel_tasks": 0}), "limits.parallel_tasks must be at least 1")

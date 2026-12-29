@@ -215,3 +215,8 @@ delivery: commit # commit | pr (after push approval: push the branch, open a PR;
 #   design_system: [src/ui/tokens.ts, src/ui/components/]
 
 # dev_ports: { base: 5100, step: 10 } # dev server port per parallel task
+
+# Files the lead appends to every brief of a role (peers cannot see installed
+# skills; list self-contained files, relative to the project root):
+# peer_skills:
+#   tester: [.claude/skills/unit-testing/SKILL.md]

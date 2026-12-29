@@ -14,7 +14,9 @@ rules win over a skill. Record the skills used in `state.md`.
 
 Script paths are relative to this skill's directory; run them from the project root.
 
-1. **Set up.** Run `python3 scripts/factory_config.py validate`; stop on errors. Read `references/configuration.md`
+1. **Set up.** If your context is already large (about 150k tokens or more, for example after earlier work in this
+   session), say so first and propose starting the run in a new session: every step re-reads that context. Run
+   `python3 scripts/factory_config.py validate`; stop on errors. Read `references/configuration.md`
    only when `factory.yml` is missing, invalid or being changed. Create `.agent-workflow/runs/YYYYMMDD-HHMMSS-slug/`
    (`references/handoff-protocol.md`) and its state: `python3 scripts/factory_state.py RUN init --base SHA --kind
    feature|spec|analysis --fix-rounds N` (*Run state*). Run `git status --porcelain` (names only; never open a listed
@@ -125,7 +127,9 @@ reviewer.KIND [N]` (`design`, `spec`, `code`, `ui`, `security`, `fix`, `final`).
   risk (a number, or `all`; one by default), taken in the order they are listed. You may suggest more reviewers for a
   risky task in the call plan; the user decides. Every part still needs one eligible reviewer, so take more when the
   parts have different authors. A risk you raise during the run (a finding, a change touching `security_paths`) raises
-  the routing for the next review. `ui` and `ux` (if `ux` is split) when the change touches `ui_paths`, `security` when
+  the routing for the next review. For a low- or medium-risk task, the kinds one entry would do (code, UI, UX,
+  security) are one call that names each kind; a high-risk task gets one call per kind. `ui` and `ux` (if `ux` is
+  split) when the change touches `ui_paths`, `security` when
   it touches `security_paths` or the spec has security requirements; `design` and `spec` by one eligible entry per round
   (`reviewer.design`, else `code`); `fix` by the reviewers whose findings were accepted; `final` on the whole change, by
   as many eligible entries as it takes for every part to have one (each reviews only the parts its agent did not write),
@@ -157,7 +161,9 @@ says so.
 
 Read `references/handoff-protocol.md` and `references/adapters.md` before the first call. At most
 `limits.parallel_tasks` peer calls of any role run at once: one by default; more only in `advanced`, and only as the
-call plan the user saw says (*Gates*).
+call plan the user saw says (*Gates*). Calls that need no decision of yours between them (the testers of one phase,
+the reviews of one task) may run one after another in one background command (`run-agent.sh …; run-agent.sh …`):
+register each first, and read each result after.
 
 **Shared context.** Each peer starts with an empty context. Before the first call, write `RUN/context.md` once (at most
 about 150 lines; no secrets): the project's purpose, its structure, the key files with one line each, conventions,
@@ -174,7 +180,10 @@ whole project.
    agent and short model name (none for the CLI default). The script refuses an entry that is not one of that role in
    `factory.yml`. Design and spec reviews belong to no task. Write a self-contained brief
    `briefs/TNN-TYPE-ROLE-AGENT.md`: task, context (paths, not contents), scope, constraints, expected output, and the
-   role's file from `references/roles/`, appended with a shell command. Never include secrets.
+   role's file from `references/roles/`, appended with a shell command; then the files `peer_skills` lists for that
+   role (`validate` prints them), appended the same way: peers cannot see installed skills, and a skill's own
+   references are not included, so list self-contained files. In `test`, `impl` and `fix` briefs, name the exact
+   test, lint and type-check commands that define done. Never include secrets.
 3. Run `TRANSPORT=T MODEL=M WORKDIR=$PWD scripts/run-agent.sh A read|write BRIEF RESULT S`, in the background for
    `herdr`. Add `ENGINE=E PROVIDER=P BASE_URL=U WIRE_API=W` when `engine` is not `cli`; an `api` agent cannot read
    files, so put the code or diff into its brief. Write mode needs a worktree in `.agent-workflow/worktrees/` as

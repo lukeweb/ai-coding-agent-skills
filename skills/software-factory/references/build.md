@@ -27,7 +27,8 @@ tests, code reviews and delivery. Read this file only then; spec and analysis ru
    testers), named in the brief. With testers configured, run them around each task (*Testing*).
 3. **Results.**
    - A `write` result: peers never commit, so read its work with `git -C WORKTREE status --porcelain` and `git -C
-     WORKTREE diff` plus every untracked file it lists (never a secret file: one there is a finding). Check that only
+     WORKTREE diff` plus every untracked file it lists (never a secret file: one there is a finding; empty dotfiles such
+     as `.bashrc` or `.gitconfig` that a `claude` sandbox leaves are placeholders: never stage them). Check that only
      files in scope changed (a protected file included only if the scope names it). Record `REVIEWED TNN:
      accepted|rejected — reason` in `decisions.md`. A rejected result: `reject TASK TNN` (`roles/lead.md`, *Run state*).
    - **Result commit.** Accepted: in the worktree, stage exactly the reviewed paths, compare `git diff --cached
@@ -126,20 +127,20 @@ the reason in `state.md`:
 | `performance` | the spec has performance criteria, or the task fixes an analysis `P` item |
 | `e2e` | the change touches `ui_paths`, or the spec describes user flows the task changes |
 
-Resolve each type with `factory_config.py resolve tester.TYPE [N]`; prefer an entry of another agent or model than
-the task's implementer (`roles/lead.md`, *Reviews*, *Eligible*). Append
-`references/roles/tester.md` to every `test` brief without reading it, and name the type, the phase, the criteria with
-IDs, the files in scope (shared fixtures included only when the tester may change them) and, after the code, which
-tests the implementer wrote.
+Types that resolve to the same entry share one call per phase: one brief names each type with its criteria, and the
+tester reports per type. Resolve each type with `factory_config.py resolve tester.TYPE [N]`; prefer an entry of another
+agent or model than the task's implementer (`roles/lead.md`, *Reviews*, *Eligible*). Append `references/roles/tester.md`
+to every `test` brief without reading it, and name the type, the phase, the criteria with IDs, the files in scope
+(shared fixtures included only when the tester may change them) and, after the code, which tests the implementer wrote.
 
-1. **Before the code.** For each chosen type, a `test` brief (phase *before*, call kind `test`) on a worktree from
-   the base commit:
-   general and e2e tests from the spec, regression characterisation tests, security negative tests, the performance
-   baseline. Accept each result like any `write` result, including its result commit, but do not apply it to the
-   primary tree: tests meant to fail would break the checks there. Seed the accepted tests into the implementer's
-   worktree, and tell the implementer which tests are expected to fail until it is done. A before-test is accepted
-   as failing only when it fails because the feature is missing. When the implementation is accepted, apply the
-   before-tests' range first, then the implementation's.
+1. **Before the code.** For each chosen type, a `test` brief (phase *before*, call kind `test`) on a worktree from the
+   base commit: general and e2e tests from the spec, regression characterisation tests, security negative tests, the
+   performance baseline. Accept each result like any `write` result, including its result commit, but do not apply it to
+   the primary tree: tests meant to fail would break the checks there. Seed the accepted tests into the implementer's
+   worktree, and tell the implementer which tests are expected to fail until it is done. A before-test is accepted as
+   failing only when it fails because the feature is missing. When the implementer reports a before-test as wrong, check
+   it; if it is wrong, its tester fixes it in a `fix` call (the implementer never changes it). When the implementation
+   is accepted, apply the before-tests' range first, then the implementation's.
 2. **After the code.** Once the implementation is accepted, a second `test` brief (phase *after*) per type, on a
    worktree seeded with the change and the earlier tests (one seed commit); its result range is the after-tests only,
    applied like any result. A failure is a finding: a fix task for the implementer (code wrong) or the tester (test

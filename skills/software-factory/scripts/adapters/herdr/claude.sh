@@ -45,14 +45,23 @@ herdr_require_env
 # would still let the peer read a .env inside the workspace. Write mode adds the sandbox settings.
 command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 3; }
 settings_args=(claude-settings)
-[ "$mode" = read ] || settings_args=(claude-settings write "$WORKDIR")
+# A write call's own temporary folder (RUN/tmp/TNN, from the runner) is its cache folder: the sandbox lets it write
+# there and in the worktree only (package managers). TMPDIR stays Claude's own: its sandbox creates its sockets
+# there, and this path is too long for a socket.
+tmp_env=()
+tmp_arg=()
+if [ "$mode" = write ] && [ -n "${PEER_TMP:-}" ]; then
+  tmp_env=(XDG_CACHE_HOME="$PEER_TMP/cache" YARN_CACHE_FOLDER="$PEER_TMP/yarn" npm_config_cache="$PEER_TMP/npm")
+  tmp_arg=("$PEER_TMP")
+fi
+[ "$mode" = read ] || settings_args=(claude-settings write "$WORKDIR" ${tmp_arg[@]+"${tmp_arg[@]}"})
 settings=$(python3 -I "$(cd "$(dirname "$0")" && pwd -P)/../../lib/secret_paths.py" "${settings_args[@]}") ||
   { echo "cannot build the Claude deny settings" >&2; exit 3; }
 model_args=()
 [ -z "${MODEL:-}" ] || model_args=(--model "$MODEL")
 # A peer lives minutes, so it uses the 5-minute prompt cache: writing it costs 1.25x the input price,
 # the 1-hour cache 2x. The runner clears the environment, so the variable is set here.
-peer_cmd=(env FORCE_PROMPT_CACHING_5M=1 claude
+peer_cmd=(env FORCE_PROMPT_CACHING_5M=1 ${tmp_env[@]+"${tmp_env[@]}"} claude
   -p
   ${model_args[@]+"${model_args[@]}"}
   --permission-mode "$permission_mode"

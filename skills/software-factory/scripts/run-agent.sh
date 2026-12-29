@@ -30,6 +30,7 @@ canonicalize_dir_path() {
 }
 
 cleanup() {
+  [ -z "${peer_tmp:-}" ] || rm -rf -- "$peer_tmp"
   [ -z "${err_file:-}" ] || rm -f "$err_file"
   [ -z "${out_file:-}" ] || rm -f "$out_file"
   if [ "${lock_acquired:-0}" -eq 1 ]; then
@@ -267,6 +268,19 @@ fi
 err_file=$(mktemp "${TMPDIR:-/tmp}/multi-agent-workflow.XXXXXX") || fail "cannot create temporary error log"
 out_file=$(mktemp "${TMPDIR:-/tmp}/multi-agent-workflow.XXXXXX") || fail "cannot create temporary output log"
 
+# A write call gets its own temporary folder, RUN/tmp/TNN (gitignored with .agent-workflow, outside the worktree), as
+# TMPDIR and cache folder: the write sandboxes allow writing there and in the worktree only. Removed after the call.
+peer_tmp=""
+if [ "$mode" = write ]; then
+  [ ! -L "$run_dir/tmp" ] || fail "RUN/tmp must not be a symlink" 2
+  mkdir -p "$run_dir/tmp" || fail "cannot create RUN/tmp"
+  if [ -e "$run_dir/tmp/$task_id" ] || [ -L "$run_dir/tmp/$task_id" ]; then
+    rm -rf -- "${run_dir:?}/tmp/${task_id:?}" || fail "cannot remove the old temporary folder of $task_id"
+  fi
+  mkdir "$run_dir/tmp/$task_id" || fail "cannot create the temporary folder of $task_id"
+  peer_tmp="$run_dir/tmp/$task_id"
+fi
+
 if [ -e "$result_abs" ] || [ -L "$result_abs" ]; then
   [ -f "$result_abs" ] && [ ! -L "$result_abs" ] || fail "existing RESULT is not a regular file" 2
   rm -f "$result_abs" || fail "cannot remove previous result file"
@@ -304,6 +318,7 @@ env -i \
   BASE_URL="${BASE_URL:-}" \
   WIRE_API="${WIRE_API:-}" \
   FACTORY_SECRETS="$secrets_file" \
+  PEER_TMP="$peer_tmp" \
   "$tmo" --kill-after=10s "$limit_num" "$adapter" "$mode" "$brief_abs" "$result_abs" \
   >"$out_file" 2>"$err_file" &
 call_start=$SECONDS

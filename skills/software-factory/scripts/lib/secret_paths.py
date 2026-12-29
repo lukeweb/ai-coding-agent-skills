@@ -2,8 +2,9 @@
 
 Usage:
   python3 -I secret_paths.py claude-settings        JSON for `claude --settings` (read mode)
-  python3 -I secret_paths.py claude-settings write WORKDIR   the same for write mode, confined to WORKDIR
-  python3 -I secret_paths.py codex-config MODE [WORKDIR]  `-c` values for `codex exec` (one per line), MODE read|write
+  python3 -I secret_paths.py claude-settings write WORKDIR [TMP]   the same for write mode, confined to WORKDIR
+  python3 -I secret_paths.py codex-config MODE [WORKDIR [TMP]]  `-c` values for `codex exec` (one per line), MODE read|write
+TMP (write mode only) is the call's own temporary folder (RUN/tmp/TNN), the one other place the peer may write.
   python3 -I secret_paths.py agy-deny               read_file(...) rules Antigravity settings must deny
   python3 -I secret_paths.py is-secret PATH         exit 0 if PATH (relative to the repo) is a secret file
 
@@ -82,7 +83,18 @@ def factory_project(workdir):
     return None
 
 
-def claude_settings(workdir=None):
+def temp_folder(tmp, workdir):
+    """The call's temporary folder: an existing directory inside the project's .agent-workflow/runs/, never the
+    worktree itself or a folder that holds it."""
+    tmp = os.path.realpath(tmp)
+    project = factory_project(workdir)
+    runs = os.path.join(project, ".agent-workflow", "runs") if project else None
+    if not os.path.isdir(tmp) or not runs or os.path.commonpath([tmp, runs]) != runs:
+        raise ValueError("TMP must be an existing folder in the project's .agent-workflow/runs/")
+    return tmp
+
+
+def claude_settings(workdir=None, tmp=None):
     """Read mode: deny rules only. Write mode (workdir given): edits allowed only under workdir, shell commands only
     in Claude's sandbox with no network and no way out of it, and refuse to start when the sandbox cannot run."""
     rules = [f"Read({p})" for p in PROJECT] + [f"Read(~/{h})" for h in HOME] + [f"Read(~/{h}/**)" for h in HOME]
@@ -100,9 +112,15 @@ def claude_settings(workdir=None):
     if project:
         filesystem["denyRead"].append(project)
         filesystem["allowRead"] = [workdir, os.path.join(project, ".git")]
+    edit = [f"Edit(/{workdir}/**)"]
+    if tmp is not None:
+        tmp = temp_folder(tmp, workdir)
+        filesystem.setdefault("allowRead", []).append(tmp)
+        filesystem["allowWrite"] = [tmp]
+        edit.append(f"Edit(/{tmp}/**)")
     return json.dumps({
         # A Read deny rule also blocks Edit and Write on the same path.
-        "permissions": {"allow": [f"Edit(/{workdir}/**)"],
+        "permissions": {"allow": edit,
                         "deny": rules + ["WebFetch", "WebSearch"],
                         "denyInsteadOfPrompting": True},
         "sandbox": {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True,
@@ -116,7 +134,7 @@ def toml_str(s):
     return json.dumps(s)  # a JSON string is a valid TOML basic string here
 
 
-def codex_config(mode, workdir=None):
+def codex_config(mode, workdir=None, tmp=None):
     """The permission profile. The workspace globs cover only the workspace, so with workdir given, secret files are
     also denied by absolute path: those in the worktree and, for a factory worktree, those of the project around it
     (its .env, .agent-workflow/factory.secrets.yml, even if missing now). Denying the whole project is not possible:
@@ -134,6 +152,8 @@ def codex_config(mode, workdir=None):
             paths += worktree_secrets(project)  # other worktrees included
             paths.append(os.path.join(project, ".agent-workflow", "factory.secrets.yml"))
         entries += [f'{toml_str(p)} = "deny"' for p in sorted(set(paths))]
+        if tmp is not None and mode == "write":
+            entries.append(f'{toml_str(temp_folder(tmp, workdir))} = "write"')
     root = ", ".join(entries)
     table = (f'{{ factory = {{ filesystem = {{ glob_scan_max_depth = 6, {root}, '
              f'":workspace_roots" = {{ {workspace} }} }} }} }}')
@@ -163,15 +183,16 @@ def is_secret(path):
 def main(argv):
     if argv[1:] == ["claude-settings"]:
         print(claude_settings())
-    elif argv[1:3] == ["claude-settings", "write"] and len(argv) == 4:
+    elif argv[1:3] == ["claude-settings", "write"] and len(argv) in (4, 5):
         try:
-            print(claude_settings(argv[3]))
+            print(claude_settings(argv[3], argv[4] if len(argv) == 5 and argv[4] else None))
         except ValueError as e:
             print(e, file=sys.stderr)
             return 2
-    elif argv[1:2] == ["codex-config"] and argv[2:3] in (["read"], ["write"]) and len(argv) in (3, 4):
+    elif argv[1:2] == ["codex-config"] and argv[2:3] in (["read"], ["write"]) and len(argv) in (3, 4, 5):
         try:
-            print("\n".join(codex_config(argv[2], argv[3] if len(argv) == 4 else None)))
+            tmp = argv[4] if len(argv) == 5 and argv[4] else None
+            print("\n".join(codex_config(argv[2], argv[3] if len(argv) >= 4 else None, tmp)))
         except ValueError as e:
             print(e, file=sys.stderr)
             return 2

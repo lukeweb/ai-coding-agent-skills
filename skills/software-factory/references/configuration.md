@@ -35,6 +35,7 @@ file; the skill does not use other skills' configuration.
 | `delivery` | `commit` (a local commit), `pr` (after the push approval, push the run's branch and open a pull request; never merged by the factory) | `commit` |
 | `project` | `purpose` (text), `users`, `security_hotspots`, `design_system` (lists of text or paths): passed into design, UI, UX and security review and tester briefs | – |
 | `dev_ports` | `base`, `step`: a parallel task's dev server port is `base + step × task number` | 5100, 10 |
+| `peer_skills` | `architect`, `implementer`, `reviewer`, `tester`: lists of files (relative to the project root) the lead appends to every brief of that role, for example an installed testing skill's `SKILL.md`. Peers cannot see installed skills, and a skill's own references are not appended, so list self-contained files; a secret file is an error | – |
 
 ## Roles
 

@@ -60,7 +60,8 @@ PROVIDER = re.compile(r"[a-z0-9-]+")
 BASE_URL = re.compile(r"(https://[A-Za-z0-9.-]+|http://(127\.0\.0\.1|localhost))(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?")
 
 TOP_KEYS = {"profile", "transport", "agents", "roles", "gates", "limits", "spec", "spec_dir", "checks", "ui_paths",
-            "security_paths", "protected_paths", "review_routing", "always_ask", "delivery", "project", "dev_ports"}
+            "security_paths", "protected_paths", "review_routing", "always_ask", "delivery", "project", "dev_ports",
+            "peer_skills"}
 LIMIT_DEFAULTS = {"fix_rounds": 2, "question_rounds": 1, "peer_timeout_seconds": 900, "check_timeout_seconds": 1800,
                   "parallel_tasks": 1, "design_rounds": 3}
 # How many eligible code reviewers a task gets, by the risk the lead rates it: a number or "all". One by default;
@@ -76,6 +77,7 @@ ARCHITECT_KEYS = {"separate_agent", "auto_above_tasks", "agents"}
 MOVED = {"architect_mode": "roles.architect.separate_agent",
          "limits.architect_min_tasks": "roles.architect.auto_above_tasks",
          "roles.test_author": "roles.tester", "roles.design_reviewer": "roles.reviewer.design"}
+PEER_SKILL_ROLES = ("architect", "implementer", "reviewer", "tester")
 ROLE_KEYS = {"lead", "architect", "implementer", "reviewer", "tester"}
 REVIEW_TYPES = ("code", "design", "ui", "ux", "security")  # config keys of a split reviewer
 REVIEW_KINDS = ("design", "spec", "code", "ui", "ux", "security", "fix", "final")  # what the lead asks for
@@ -164,6 +166,7 @@ class Config:
         self.delivery = self._choice("delivery", ("commit", "pr"), "commit")
         self._check_project(d.get("project"))
         self._check_ports(d.get("dev_ports"))
+        self._check_peer_skills(d.get("peer_skills"))
         if d.get("spec", "auto") not in ("auto", "openspec", "builtin", "project"):
             self.err("spec must be auto, openspec, builtin or project")
         spec_dir = d.get("spec_dir", "docs/specs")
@@ -200,6 +203,37 @@ class Config:
                 self.err(f"project.{key} must be a string")
             elif kind is list and not (isinstance(item, list) and all(isinstance(v, str) for v in item)):
                 self.err(f"project.{key} must be a list of strings")
+
+    def _check_peer_skills(self, value):
+        """peer_skills: ROLE -> files (relative to the project root) the lead appends to every brief of that role."""
+        self.peer_skills = {}
+        if value is None:
+            return
+        if not isinstance(value, dict):
+            self.err("peer_skills must be a mapping of role to a list of files")
+            return
+        for role, files in value.items():
+            if role not in PEER_SKILL_ROLES:
+                self.err(f"unknown role peer_skills.{role}; use {', '.join(PEER_SKILL_ROLES)}")
+                continue
+            if not (isinstance(files, list) and all(isinstance(f, str) and f for f in files)):
+                self.err(f"peer_skills.{role} must be a list of file paths")
+                continue
+            for f in files:
+                if f.startswith(("/", "~")) or ".." in f.split("/"):
+                    self.err(f"peer_skills.{role}: {f} must be a relative path inside the project")
+                elif secret_path(f):
+                    self.err(f"peer_skills.{role}: {f} is a secret file")
+                elif not os.path.isfile(f):
+                    self.warnings.append(f"peer_skills.{role}: {f} not found (paths are relative to the project root)")
+                else:
+                    # a symlink must not lead out of the project or to a secret file
+                    root, real = os.path.realpath("."), os.path.realpath(f)
+                    if os.path.commonpath([root, real]) != root:
+                        self.err(f"peer_skills.{role}: {f} leads outside the project")
+                    elif secret_path(os.path.relpath(real, root)):
+                        self.err(f"peer_skills.{role}: {f} leads to a secret file")
+            self.peer_skills[role] = list(files)
 
     def _check_ports(self, value):
         self.dev_ports = dict(DEV_PORT_DEFAULTS)
@@ -562,6 +596,14 @@ class Config:
         return agent, model_id, sub, self.transport, self.limits["peer_timeout_seconds"], extra
 
 
+def secret_path(path):
+    """True when PATH (relative to the project) is a secret file by lib/secret_paths.py."""
+    spec = importlib.util.spec_from_file_location("secret_paths", os.path.join(SCRIPTS, "lib", "secret_paths.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.is_secret(path)
+
+
 def same_author(a, b):
     """True when entries a and b, (agent, model), may be the same author of a design: the same agent on the same
     model, or on a model that is not named (the CLI's default may be that model). Used only for the lead's and the
@@ -606,6 +648,8 @@ def main(argv):
               + f"; always_ask={len(cfg.always_ask)}")
         print(f"  limits: parallel_tasks={cfg.limits['parallel_tasks']}, design_rounds={cfg.limits['design_rounds']}, "
               f"fix_rounds={cfg.limits['fix_rounds']}")
+        for role, files in cfg.peer_skills.items():
+            print(f"  peer_skills {role}: {', '.join(files)}")
         for key, entries in cfg.entries.items():
             for i, ((agent, model), sub) in enumerate(zip(entries, cfg.subagent.get(key, [False])), 1):
                 kind = "lead" if key == "lead" else "subagent" if sub else "cli"

@@ -28,18 +28,24 @@ workspace, and passes the peer only `PATH`, `HOME`, `TMPDIR`, locale, `TERM`, `W
 - **Codex:** the adapter passes a permission profile built by `scripts/lib/secret_paths.py` (`-c default_permissions`
   and `-c permissions=…`) instead of `--sandbox`, because `--sandbox` silently replaces a profile. Everything is
   readable except secret files, agent credentials and `/proc`. The secret-file globs cover only the workspace, so the
-  profile also denies by absolute path the secret files found in the worktree and, for a factory worktree, those of
-  the project around it and `.agent-workflow/factory.secrets.yml` (checked live: `../../../.env` is denied). Denying
-  the whole project fails: Codex then cannot load the parents' `AGENTS.md`. In `write` mode only the workspace is
-  writable, so `/tmp`, `$TMPDIR` and `HOME` are not. Inside the sandbox, denied files are hidden, so `git status`
-  there shows them as modified; the files on disk are unchanged. A Codex peer cannot commit from a worktree, because
-  the worktree's Git directory is outside the workspace.
+  profile also denies by absolute path the secret files found in the worktree and, for a factory worktree, those of the
+  project around it and `.agent-workflow/factory.secrets.yml` (checked live: `../../../.env` is denied). Denying the
+  whole project fails: Codex then cannot load the parents' `AGENTS.md`. In `write` mode only the workspace and the
+  call's temporary folder (below) are writable, so `/tmp` and `HOME` are not. Inside the sandbox, denied files are
+  hidden, so `git status` there shows them as modified; the files on disk are unchanged. A Codex peer cannot commit from
+  a worktree, because the worktree's Git directory is outside the workspace.
 - **Claude:** `--settings` adds `Read(…)` deny rules for the same paths; they also stop `Grep` and `Glob`, and `Edit`
   and `Write` on them. Write mode allows `Edit` only under `WORKDIR` (anything else that would ask is denied by
   `dontAsk`) and runs `Bash` only in Claude's sandbox (`failIfUnavailable`, no unsandboxed retry, no excluded
   commands, no network). The sandbox hides the home credential paths and the primary tree, lets commands read only
   the worktree and the repository's `.git`, and denies secret files already in the worktree by absolute path.
   `--restricted` ignores user and project settings files.
+- **Temporary folder (write mode).** The runner creates `RUN/tmp/TNN` (inside the gitignored `.agent-workflow/`,
+  outside the worktree) and removes it after the call; `secret_paths.py` accepts only a folder in the project's
+  `.agent-workflow/runs/`. Codex gets it as an extra writable path and as `TMPDIR`; Claude as `allowWrite` in its
+  sandbox (its `TMPDIR` stays its own, where the sandbox puts its sockets). Both get it as `XDG_CACHE_HOME`,
+  `YARN_CACHE_FOLDER` and `npm_config_cache`, so test runners and package managers work (checked live: both write
+  there, `/tmp` stays read-only).
 - **Antigravity:** `agy` has no per-run read-only flag, so the adapter fails closed. Before the call,
   `~/.gemini/antigravity-cli/settings.json` must deny `command(*)`, `write_file(*)`, `mcp(*)` and the `read_file(…)`
   rules printed by `python3 -I scripts/lib/secret_paths.py agy-deny`; the adapter never edits that file. After the
@@ -53,7 +59,7 @@ Peers can neither read secrets nor inherit them:
 
 | Layer | Enforced by | Covers |
 | --- | --- | --- |
-| Environment | the runner starts peers with `env -i` and an allowlist (`PATH`, `HOME`, `TMPDIR`, locale, `TERM`, `WORKDIR`, `MODEL`) | no secret environment variables reach a peer; the Claude adapters add only `FORCE_PROMPT_CACHING_5M=1` |
+| Environment | the runner starts peers with `env -i` and an allowlist (`PATH`, `HOME`, `TMPDIR`, locale, `TERM`, `WORKDIR`, `MODEL`) | no secret environment variables reach a peer; the Claude adapters add `FORCE_PROMPT_CACHING_5M=1`, and a write call gets its temporary and cache folders (`PEER_TMP` from the runner) |
 | Other processes | `/proc` denied (Codex); `--restricted` (Claude) | no reading another process's environment |
 | Secret files | the deny lists in `scripts/lib/secret_paths.py`, applied by each adapter | `.env` and its variants, `.envrc`, keys and certificates, `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, `credentials.json`; in `HOME`: `.ssh`, `.aws`, `.azure`, `.gnupg`, `.kube`, `.docker`, `gh` and `gcloud` config, agent credential files |
 | Persistent environment changes | no write access outside the workspace; `.env` and `.envrc` are denied in the workspace too | a peer cannot change shell profiles or direnv files |

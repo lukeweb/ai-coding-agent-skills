@@ -33,6 +33,7 @@ gitignored.
   peer*): purpose, structure, key files, conventions and the run's decisions; no secrets.
 - `state.json`: the task list with stages, calls, commits, gates and fix rounds, written only by
   `scripts/factory_state.py` (`roles/lead.md`, *Run state*); `status.html`, if written, is a read-only page of it.
+- `tmp/TNN/`: a `write` call's temporary and cache folder, created by the runner and removed after the call.
 - `gates/`: the gate's reports (`baseline.md`, `TASK-rN.md`, `final.md`), each bound to the commit it tested.
 - `feedback-TASK-N.md`: the user's answer after a task's fix-round limit, verbatim.
 - `decisions.md`: the decision and reason for every finding, the exact line `REVIEWED TNN: accepted|rejected — reason`

@@ -335,6 +335,7 @@ Needs `.agent-workflow/factory.secrets.yml` with `providers.openrouter.api_key` 
 | `delivery` | `commit` | or `pr`: after your push approval, push the branch and open a pull request (never merged by the factory) |
 | `project` | – | purpose, kinds of users, security hot spots, design-system paths: given to reviewers and testers |
 | `dev_ports` | `base: 5100, step: 10` | dev server port per parallel task |
+| `peer_skills` | – | per role, files appended to its briefs (for example an installed testing skill's `SKILL.md`) |
 | `roles.reviewer.ux` | – | a separate UX review (flows, states, copy) next to the UI review (visual consistency) |
 | `spec` | `auto` | spec format: the project's own, else OpenSpec if installed, else the lead asks; or `openspec`, `builtin`, `project` |
 | `spec_dir` | `docs/specs` | where built-in template specs go |

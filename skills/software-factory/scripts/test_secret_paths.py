@@ -46,6 +46,31 @@ class SecretPaths(unittest.TestCase):
             self.assertIn(os.path.join(real, "server.pem"), box["filesystem"]["denyRead"])
             self.assertNotIn(os.path.join(real, "config", ".env.example"), box["filesystem"]["denyRead"])
 
+    def test_a_write_call_may_also_write_its_temporary_folder(self):
+        with tempfile.TemporaryDirectory() as project:
+            wt = os.path.join(project, ".agent-workflow", "worktrees", "feat-x")
+            tmp = os.path.join(project, ".agent-workflow", "runs", "20270101-000000-x", "tmp", "T03")
+            os.makedirs(wt)
+            os.makedirs(tmp)
+            real, rtmp = os.path.realpath(wt), os.path.realpath(tmp)
+            s = json.loads(sp.claude_settings(wt, tmp))
+            self.assertEqual(s["permissions"]["allow"], [f"Edit(/{real}/**)", f"Edit(/{rtmp}/**)"])
+            self.assertEqual(s["sandbox"]["filesystem"]["allowWrite"], [rtmp])
+            self.assertIn(rtmp, s["sandbox"]["filesystem"]["allowRead"])
+            table = tomllib.loads(sp.codex_config("write", wt, tmp)[1].split("=", 1)[1].join(["x=", ""]))
+            fs = table["x"]["factory"]["filesystem"]
+            self.assertEqual(fs[rtmp], "write")
+            self.assertEqual(fs[":root"], "read")
+            # read mode never gets a writable folder
+            table = tomllib.loads(sp.codex_config("read", wt, tmp)[1].split("=", 1)[1].join(["x=", ""]))
+            self.assertNotIn(rtmp, table["x"]["factory"]["filesystem"])
+            # only a folder in the project's runs/ is accepted
+            for bad in (project, wt, os.path.dirname(project)):
+                with self.assertRaises(ValueError):
+                    sp.claude_settings(wt, bad)
+                with self.assertRaises(ValueError):
+                    sp.codex_config("write", wt, bad)
+
     def test_claude_write_settings_need_a_directory(self):
         with self.assertRaises(ValueError):
             sp.claude_settings("/nonexistent/factory-test")

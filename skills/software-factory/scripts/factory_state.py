@@ -158,16 +158,17 @@ def load_config(path):
     return cfg
 
 
-ROLE_OF = {"impl": "implementer", "fix": "implementer", "test": "tester", "review": "reviewer"}
+# A fix is made by the author of what is fixed: the implementer (code) or a tester (its tests).
+ROLE_OF = {"impl": ("implementer",), "fix": ("implementer", "tester"), "test": ("tester",), "review": ("reviewer",)}
 
 
 def configured(state, kind, by):
     """Refuse a --by that is not an entry of the call's role in the run's config."""
     need(state.get("config"), "this run was initialised without a config; init a new run")
     cfg = load_config(state["config"])
-    role = ROLE_OF[kind]
-    pool = {e for key, items in cfg.entries.items() if key.split(".")[0] == role for e in items}
-    need(by in pool, f"{show(by)} is not a roles.{role} entry in {state['config']}")
+    roles = ROLE_OF[kind]
+    pool = {e for key, items in cfg.entries.items() if key.split(".")[0] in roles for e in items}
+    need(by in pool, f"{show(by)} is not a {' or '.join('roles.' + r for r in roles)} entry in {state['config']}")
 
 
 def cmd_init(run, opts):
@@ -265,6 +266,8 @@ def cmd_reject(run, state, task, call):
     need(reviewed_line(run, call, "rejected"), f"decisions.md has no line `REVIEWED {call}: rejected — reason`")
     if t["calls"][call] == "impl":
         need(t["stage"] == "building", f"stage is {t['stage']}")
+    if call in t["pending"]:
+        t["pending"].remove(call)  # a rejected after-test is not awaited: a new call replaces it
     log(t, f"{t['calls'][call]} {call} rejected")
     return f"task {task}: {call} rejected, stage {t['stage']}"
 

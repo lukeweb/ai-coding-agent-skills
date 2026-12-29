@@ -39,14 +39,23 @@ herdr_require_env
 
 # Filesystem boundary: a Codex permission profile from lib/secret_paths.py instead of --sandbox
 # (--sandbox would replace the profile). read: the workspace is read-only; write: only the workspace
-# is writable (not /tmp or HOME). Both deny secret files, agent credentials and /proc.
+# and its temporary folder are writable (not /tmp or HOME). Both deny secret files, agent credentials and /proc.
 command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 3; }
+# A write call's own temporary folder (RUN/tmp/TNN, from the runner) is its TMPDIR and cache folder: the sandbox
+# lets it write there and in the worktree only (test runners, package managers).
+tmp_env=()
+tmp_arg=()
+if [ "$mode" = write ] && [ -n "${PEER_TMP:-}" ]; then
+  tmp_env=(TMPDIR="$PEER_TMP" XDG_CACHE_HOME="$PEER_TMP/cache" YARN_CACHE_FOLDER="$PEER_TMP/yarn"
+    npm_config_cache="$PEER_TMP/npm")
+  tmp_arg=("$PEER_TMP")
+fi
 profile=()
-while IFS= read -r line; do profile+=(-c "$line"); done < <(python3 -I "$(cd "$(dirname "$0")" && pwd -P)/../../lib/secret_paths.py" codex-config "$mode" "$WORKDIR")
+while IFS= read -r line; do profile+=(-c "$line"); done < <(python3 -I "$(cd "$(dirname "$0")" && pwd -P)/../../lib/secret_paths.py" codex-config "$mode" "$WORKDIR" ${tmp_arg[@]+"${tmp_arg[@]}"})
 [ "${#profile[@]}" -eq 4 ] || { echo "cannot build the Codex permission profile" >&2; exit 3; }
 model_args=()
 [ -z "${MODEL:-}" ] || model_args=(-m "$MODEL")
-peer_cmd=(codex exec
+peer_cmd=(env ${tmp_env[@]+"${tmp_env[@]}"} codex exec
   ${model_args[@]+"${model_args[@]}"}
   "${profile[@]}"
   --skip-git-repo-check

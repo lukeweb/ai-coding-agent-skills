@@ -328,6 +328,18 @@ class State(unittest.TestCase):
         self.ok("feedback", "01", feedback)
         self.ok("call", "01", "T05", "fix")
 
+    def test_a_rejected_after_test_no_longer_blocks_reviewed(self):
+        self.to_applied()
+        self.ok("call", "01", "T11", "test")
+        self.result("T11", "PARTIAL")
+        self.decide("REVIEWED T11: rejected — wrong fixture")
+        self.ok("reject", "01", "T11")
+        self.ok("call", "01", "T15", "test")
+        self.result("T15")
+        self.review("T16")
+        self.ok("reviewed", "01")
+        self.assertEqual(self.stage(), "reviewed")
+
     def test_test_results_do_not_move_the_stage(self):
         self.accept("T01", "test", self.base)
         self.assertEqual(self.stage(), "planned")
@@ -358,6 +370,14 @@ class State(unittest.TestCase):
         self.refused("call", "01", "T02", "test", "--by", "claude:haiku-5.5", text="not a roles.tester entry")
         self.refused("call", "01", "T02", "test", "--by", "openrouter:qwen/qwen3", text="not a roles.tester entry")
         self.refused("call", "01", "T02", "impl", "--by", "codex", text="not a roles.implementer entry")
+
+    def test_a_tester_entry_may_fix_its_tests(self):
+        self.to_applied()
+        self.review("T02")
+        self.ok("reviewed", "01")
+        self.refused("call", "01", "T03", "fix", "--by", "claude:haiku-5.5",
+                     text="not a roles.implementer or roles.tester entry")
+        self.ok("call", "01", "T03", "fix", "--by", "codex")  # codex is only a tester here
 
     def to_gated_and_applied(self, call):
         self.result(call)
