@@ -22,6 +22,34 @@ class SecretPaths(unittest.TestCase):
         self.assertIn("Read(~/.ssh/**)", deny)
         self.assertNotIn("Read(**/.env.example)", deny)
 
+    def test_claude_write_settings_confine_edits_and_shell(self):
+        with tempfile.TemporaryDirectory() as project:
+            wt = os.path.join(project, ".agent-workflow", "worktrees", "feat-x")
+            os.makedirs(os.path.join(wt, "config"))
+            for name in ("config/.env", "config/.env.example", "server.pem"):
+                open(os.path.join(wt, name), "w").close()
+            real = os.path.realpath(wt)
+            s = json.loads(sp.claude_settings(wt))
+            self.assertEqual(s["permissions"]["allow"], [f"Edit(/{real}/**)"])
+            self.assertIn("Read(**/.env)", s["permissions"]["deny"])
+            self.assertIn("WebFetch", s["permissions"]["deny"])
+            box = s["sandbox"]
+            self.assertTrue(box["enabled"] and box["failIfUnavailable"] and box["autoAllowBashIfSandboxed"])
+            self.assertFalse(box["allowUnsandboxedCommands"])
+            self.assertEqual(box["excludedCommands"], [])
+            self.assertEqual(box["network"]["allowedDomains"], [])
+            self.assertIn(os.path.realpath(project), box["filesystem"]["denyRead"])
+            self.assertEqual(box["filesystem"]["allowRead"],
+                             [real, os.path.join(os.path.realpath(project), ".git")])
+            self.assertIn("~/.ssh", box["filesystem"]["denyRead"])
+            self.assertIn(os.path.join(real, "config", ".env"), box["filesystem"]["denyRead"])
+            self.assertIn(os.path.join(real, "server.pem"), box["filesystem"]["denyRead"])
+            self.assertNotIn(os.path.join(real, "config", ".env.example"), box["filesystem"]["denyRead"])
+
+    def test_claude_write_settings_need_a_directory(self):
+        with self.assertRaises(ValueError):
+            sp.claude_settings("/nonexistent/factory-test")
+
     def test_codex_config_is_toml_and_mode_specific(self):
         for mode in ("read", "write"):
             lines = sp.codex_config(mode)

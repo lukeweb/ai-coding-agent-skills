@@ -1,7 +1,8 @@
 """Secret paths peers must not read, and the CLI settings that deny them.
 
 Usage:
-  python3 -I secret_paths.py claude-settings        JSON for `claude --settings`
+  python3 -I secret_paths.py claude-settings        JSON for `claude --settings` (read mode)
+  python3 -I secret_paths.py claude-settings write WORKDIR   the same for write mode, confined to WORKDIR
   python3 -I secret_paths.py codex-config MODE      `-c` values for `codex exec` (one per line), MODE read|write
   python3 -I secret_paths.py agy-deny               read_file(...) rules Antigravity settings must deny
   python3 -I secret_paths.py is-secret PATH         exit 0 if PATH (relative to the repo) is a secret file
@@ -61,9 +62,47 @@ HOME = [
 ]
 
 
-def claude_settings():
+def worktree_secrets(workdir):
+    """Absolute paths of the files under workdir that match a PROJECT glob (.git skipped)."""
+    found = []
+    for root, dirs, files in os.walk(workdir):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        for name in files:
+            path = os.path.join(root, name)
+            if is_secret(os.path.relpath(path, workdir)):
+                found.append(path)
+    return sorted(found)
+
+
+def claude_settings(workdir=None):
+    """Read mode: deny rules only. Write mode (workdir given): edits allowed only under workdir, shell commands only
+    in Claude's sandbox with no network and no way out of it, and refuse to start when the sandbox cannot run."""
     rules = [f"Read({p})" for p in PROJECT] + [f"Read(~/{h})" for h in HOME] + [f"Read(~/{h}/**)" for h in HOME]
-    return json.dumps({"permissions": {"deny": rules}})
+    if workdir is None:
+        return json.dumps({"permissions": {"deny": rules}})
+    workdir = os.path.realpath(workdir)
+    if not os.path.isabs(workdir) or not os.path.isdir(workdir):
+        raise ValueError("workdir must be an existing directory")
+    # Shell commands could reach the primary tree (and its .env) through ../../..: hide the project, then let
+    # them read this worktree and the repository's .git, which git needs.
+    # Secret files already in the worktree (committed ones) are denied to shell commands by absolute path, as the
+    # sandbox's allowRead covers the whole worktree.
+    filesystem = {"denyRead": [f"~/{h}" for h in HOME] + worktree_secrets(workdir)}
+    parent = os.path.dirname(workdir)
+    if os.path.basename(parent) == "worktrees" and os.path.basename(os.path.dirname(parent)) == ".agent-workflow":
+        project = os.path.dirname(os.path.dirname(parent))
+        filesystem["denyRead"].append(project)
+        filesystem["allowRead"] = [workdir, os.path.join(project, ".git")]
+    return json.dumps({
+        # A Read deny rule also blocks Edit and Write on the same path.
+        "permissions": {"allow": [f"Edit(/{workdir}/**)"],
+                        "deny": rules + ["WebFetch", "WebSearch"],
+                        "denyInsteadOfPrompting": True},
+        "sandbox": {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True,
+                    "allowUnsandboxedCommands": False, "excludedCommands": [],
+                    "network": {"allowedDomains": [], "strictAllowlist": True},
+                    "filesystem": filesystem},
+    })
 
 
 def toml_str(s):
@@ -101,8 +140,14 @@ def is_secret(path):
 
 
 def main(argv):
-    if argv[1:2] == ["claude-settings"]:
+    if argv[1:] == ["claude-settings"]:
         print(claude_settings())
+    elif argv[1:3] == ["claude-settings", "write"] and len(argv) == 4:
+        try:
+            print(claude_settings(argv[3]))
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            return 2
     elif argv[1:2] == ["codex-config"] and argv[2:3] in (["read"], ["write"]):
         print("\n".join(codex_config(argv[2])))
     elif argv[1:2] == ["is-secret"] and len(argv) == 3:

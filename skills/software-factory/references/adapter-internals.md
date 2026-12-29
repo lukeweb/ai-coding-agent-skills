@@ -20,7 +20,7 @@ workspace, and passes the peer only `PATH`, `HOME`, `TMPDIR`, locale, `TERM`, `W
 | Agent | `read` | `write` | Model flag |
 | --- | --- | --- | --- |
 | `codex` | `codex exec` with a permission profile: workspace read-only | the same profile with the workspace writable, worktree only | `-m` |
-| `claude` | `claude -p --permission-mode plan --restricted --tools Read,Grep,Glob`, MCP denied, deny rules via `--settings` | disabled | `--model` |
+| `claude` | `claude -p --permission-mode plan --restricted --tools Read,Grep,Glob`, MCP denied, deny rules via `--settings` | `--restricted --strict-mcp-config --permission-mode dontAsk --tools Read,Grep,Glob,Edit,Write,Bash`, MCP and web denied, settings from `secret_paths.py claude-settings write WORKDIR` | `--model` |
 | `antigravity` | `agy -p … --mode plan --output-format json`, from `WORKDIR` | disabled | `--model` |
 | external, `ENGINE=codex` (`external-codex.sh`) | `codex exec` with a custom model provider and the same permission profile | the same, worktree only | `-m` (required) |
 | external, `ENGINE=api` (`external-api.sh`) | one `POST BASE_URL/chat/completions` (`lib/api_call.py`), no tools | disabled | `model` field (required) |
@@ -31,9 +31,12 @@ workspace, and passes the peer only `PATH`, `HOME`, `TMPDIR`, locale, `TERM`, `W
   `/tmp`, `$TMPDIR` and `HOME` are not. Inside the sandbox, denied files are hidden, so `git status` there shows them
   as modified; the files on disk are unchanged. A Codex peer cannot commit from a worktree, because the worktree's Git
   directory is outside the workspace.
-- **Claude:** `--settings` adds `Read(…)` deny rules for the same paths; they also stop `Grep` and `Glob`. Write mode
-  is disabled because `acceptEdits` does not confine writes to `WORKDIR`. A `claude` peer is the same agent as a
-  `claude` lead.
+- **Claude:** `--settings` adds `Read(…)` deny rules for the same paths; they also stop `Grep` and `Glob`, and `Edit`
+  and `Write` on them. Write mode allows `Edit` only under `WORKDIR` (anything else that would ask is denied by
+  `dontAsk`) and runs `Bash` only in Claude's sandbox (`failIfUnavailable`, no unsandboxed retry, no excluded
+  commands, no network). The sandbox hides the home credential paths and the primary tree, lets commands read only
+  the worktree and the repository's `.git`, and denies secret files already in the worktree by absolute path.
+  `--restricted` ignores user and project settings files. A `claude` peer is the same agent as a `claude` lead.
 - **Antigravity:** `agy` has no per-run read-only flag, so the adapter fails closed. Before the call,
   `~/.gemini/antigravity-cli/settings.json` must deny `command(*)`, `write_file(*)`, `mcp(*)` and the `read_file(…)`
   rules printed by `python3 -I scripts/lib/secret_paths.py agy-deny`; the adapter never edits that file. After the

@@ -14,8 +14,13 @@ case "$mode" in
     tools=(--restricted --tools "Read,Grep,Glob" --disallowedTools "mcp__*")
     ;;
   write)
-    echo "Claude write mode is disabled: acceptEdits does not confine writes to WORKDIR" >&2
-    exit 3
+    # Edits are allowed only under WORKDIR (an isolated worktree, checked by run-agent.sh); everything else that
+    # would ask is denied (dontAsk). Shell commands run only in Claude's sandbox, with no network and no
+    # unsandboxed retry; the CLI refuses to start when the sandbox cannot run (Linux: bubblewrap and socat).
+    # --restricted ignores user and project settings, so none of them can widen this.
+    permission_mode=dontAsk
+    tools=(--restricted --strict-mcp-config --tools "Read,Grep,Glob,Edit,Write,Bash"
+      --disallowedTools "mcp__*,WebFetch,WebSearch")
     ;;
   *) echo "unknown mode: $mode" >&2; exit 2 ;;
 esac
@@ -28,9 +33,11 @@ esac
 
 cd "$WORKDIR" || { echo "cannot enter WORKDIR: $WORKDIR" >&2; exit 2; }
 # Deny rules for secret files and agent credentials (lib/secret_paths.py); --restricted alone
-# would still let the peer read a .env inside the workspace.
+# would still let the peer read a .env inside the workspace. Write mode adds the sandbox settings.
 command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 3; }
-settings=$(python3 -I "$(cd "$(dirname "$0")" && pwd -P)/../../lib/secret_paths.py" claude-settings) ||
+settings_args=(claude-settings)
+[ "$mode" = read ] || settings_args=(claude-settings write "$WORKDIR")
+settings=$(python3 -I "$(cd "$(dirname "$0")" && pwd -P)/../../lib/secret_paths.py" "${settings_args[@]}") ||
   { echo "cannot build the Claude deny settings" >&2; exit 3; }
 model_args=()
 [ -z "${MODEL:-}" ] || model_args=(--model "$MODEL")
