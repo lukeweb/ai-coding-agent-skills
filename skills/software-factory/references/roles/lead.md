@@ -55,17 +55,23 @@ Script paths are relative to this skill's directory; run them from the project r
      library candidates yourself (`references/libraries.md`); ask the open questions in one batch, at most
      `limits.question_rounds` rounds. Your design still goes to an independent reviewer (*Reviews*): not your agent on
      your model.
-   - With one (`true`, or `auto` above the limit): do not read that file; append it to the brief with a shell
-     command (`cat`). With the built-in spec format, append `assets/spec-template.md` too. Send every architect entry
-     the same brief (idea, answers, paths, spec format, out of scope). Merge their drafts, noting what came from
-     which, and ask the user their open questions. At most `limits.question_rounds` more briefs, each repeating the
-     context, the draft and its version, the answers and what may change; ask for changes only.
+   - With one (`true`, or `auto` above the limit): do not read that file; append it to the brief with a shell command
+     (`cat`). With the built-in spec format, append `assets/spec-template.md` too. Send the brief (idea, answers, paths,
+     spec format, out of scope) to the first architect entry only. Drafts by more entries only when the user asks (you
+     may suggest it at the `idea` gate): then each gets the same brief, one call after another, and you merge the
+     drafts, noting what came from which. Ask the user the architect's open questions. At most `limits.question_rounds`
+     more briefs, each repeating the context, the draft and its version, the answers and what may change; ask for
+     changes only.
    - If the area the feature changes has no spec, write its baseline first (`references/analysis.md`, *Baseline*).
    - If the design needs a library the project does not have: follow `references/libraries.md` (research, checks,
      ranked list in the spec).
    - Save the documents yourself; store the approved spec as a full file. The user approves the spec (gate `spec`);
      a later change needs approval again.
-   - Design review: one `design-review` by an eligible `reviewer.design` entry (*Reviews*). Decide on each finding.
+   - Design review rounds, at most `limits.design_rounds`: a `design-review` (and a `spec-review` of a feature spec)
+     by one eligible `reviewer.design` entry (*Reviews*); decide on each finding in `decisions.md`; the author (the
+     architect, in a new brief with the accepted findings and the current version, or you) revises; the next round
+     reviews the changes and the earlier findings only. Stop when a round has no accepted Medium or higher finding.
+     Findings still open after the last round go to the user at the `spec` gate.
 6. **Tasks.** Own the task list and order. Each task holds: the task and its acceptance criteria, the requirements it
    covers, files in scope (including the supporting files it needs: tests, shared helpers, config, `.env.example`,
    docs, changelog, migrations), out of scope, the `protected_paths` (and any of them the task may change),
@@ -74,7 +80,7 @@ Script paths are relative to this skill's directory; run them from the project r
    brief without reading it. A worktree has no uncommitted spec, so the brief carries the text of the requirements and
    acceptance criteria the task covers, not a path to the spec. A worktree sees committed files only: prepare it as in
    *Worktrees for dependent tasks*. Register each task with its risk (*Run state*: `add TASK --title --risk`, the
-   rating from *Assigning tasks*). Parallel tasks only in `advanced`, at most `limits.parallel_tasks` at a time; a
+   rating from *Assigning tasks*). Parallel tasks only in `advanced` (*Calling a peer*: `limits.parallel_tasks`); a
    task whose peers start a dev server gets its own port, `dev_ports.base + dev_ports.step × task number` (the next
    ports for its reviewers and testers), named in the brief. With testers configured, run them around each task
    (*Testing*).
@@ -134,11 +140,17 @@ open questions, and at its top a summary of three to five bullets a person can s
 - `status` lists every task with its stage and next step; `status --html RUN/status.html` writes a read-only page
   for the user (static: write it again to refresh; it never runs anything).
 - Waiting for the user (a gate, a question, the fix-round limit): `wait --for "what"`, and `resume` when they answer.
-- **Resuming** in a new session: read `state.md`, then `status`. For each task, do its next step: register and
-  re-run only the calls without a valid result; check that each worktree still holds its `result:` or `fix:` commit
+  Before every wait, bring `state.md` up to date: calls that belong to no task (architect, design and spec reviews)
+  with their result paths and decisions, so a new session finds them.
+- **A fresh session.** A long session costs more on every step, and after a pause of about an hour its whole context is
+  read in again at full price. At each gate, and before resuming after a long pause, when your context is large (about
+  150k tokens or more), tell the user they can start a new session and say "resume run RUN"; it continues from
+  `state.md` and `status`.
+- **Resuming** in a new session: read `state.md`, `context.md`, then `status`. For each task, do its next step: register
+  and re-run only the calls without a valid result; check that each worktree still holds its `result:` or `fix:` commit
   before reusing it (otherwise prepare a new one, *Worktrees for dependent tasks*); re-run the gate when the stage is
-  `accepted`. Calls that were running when the session ended are failed calls: check no process is left
-  (`herdr pane list` for panes this run opened, the runner's lock), then call again.
+  `accepted`. Calls that were running when the session ended are failed calls: check no process is left (`herdr pane
+  list` for panes this run opened, the runner's lock), then call again.
 
 ## After the fix-round limit
 
@@ -235,14 +247,14 @@ reviewer.KIND [N]` (`design`, `spec`, `code`, `ui`, `security`, `fix`, `final`).
   model did. Designs and specs (yours, or the architect's) only by another agent, or the same agent on another named
   model; an entry with no model (the CLI default) may be that model. List the authors of a task's parts (the
   implementer's code, each tester's tests) in the brief. None eligible: stop and ask the user.
-- **Which and how many:** `code` for every task, by as many eligible entries as `review_routing` gives for the
-  task's risk (a number, or `all`), taken in the order they are listed; every part still needs one eligible reviewer,
-  so take more when the parts have different authors. A risk you raise during the run (a finding, a change touching
-  `security_paths`) raises the routing for the next review. `ui` and `ux` (if `ux` is split) when the change touches
-  `ui_paths`,
-  `security` when it touches `security_paths` or the spec has security requirements; `design` and `spec` by one
-  eligible entry; `fix` by the reviewers whose findings were accepted; `final` on the whole change, by as many
-  eligible entries as it takes for every part to have one (each reviews only the parts its agent did not write),
+- **Which and how many:** `code` for every task, by as many eligible entries as `review_routing` gives for the task's
+  risk (a number, or `all`; one by default), taken in the order they are listed. You may suggest more reviewers for a
+  risky task in the call plan; the user decides. Every part still needs one eligible reviewer, so take more when the
+  parts have different authors. A risk you raise during the run (a finding, a change touching `security_paths`) raises
+  the routing for the next review. `ui` and `ux` (if `ux` is split) when the change touches `ui_paths`, `security` when
+  it touches `security_paths` or the spec has security requirements; `design` and `spec` by one eligible entry per round
+  (`reviewer.design`, else `code`); `fix` by the reviewers whose findings were accepted; `final` on the whole change, by
+  as many eligible entries as it takes for every part to have one (each reviews only the parts its agent did not write),
   listing the findings already reported per task.
 - **What they read:** each part in the worktree that holds its result commit, in read mode (`WORKDIR` = that
   worktree), with its range (`FROM..RESULT`, `RESULT..FIX`); a task whose code and tests are in different worktrees
@@ -272,9 +284,22 @@ Whatever the gates say, the user approves before a commit any change in the clas
 dependencies, CI, build and deploy configuration, and spec assumptions that are product decisions): name the files
 and the reason.
 
+Each gate message, and the first message of a run, also gives the call plan for the next phase: the calls by role,
+agent and model, and how many run at once. Keep to it; a change to the plan is a new message to the user first. A
+call that fails because a usage limit was reached stops the run: report what is lost and resume only when the user
+says so.
+
 ## Calling a peer
 
-Read `references/handoff-protocol.md` and `references/adapters.md` before the first call.
+Read `references/handoff-protocol.md` and `references/adapters.md` before the first call. At most
+`limits.parallel_tasks` peer calls of any role run at once: one by default; more only in `advanced`, and only as the
+call plan the user saw says (*Gates*).
+
+**Shared context.** Each peer starts with an empty context. Before the first call, write `RUN/context.md` once (at most
+about 150 lines; no secrets): the project's purpose, its structure, the key files with one line each, conventions,
+and the run's decisions so far; update it when a decision changes it. Append it to every brief with a shell command,
+ahead of the task's own context, and name in the brief the files the task needs, so the peer reads those and not the
+whole project.
 
 1. `python3 scripts/factory_config.py resolve ROLE [N]` prints
    `agent=A model=M subagent=B transport=T timeout=S engine=E provider=P base_url=U wire_api=W`.

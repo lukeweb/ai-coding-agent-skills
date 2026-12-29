@@ -17,7 +17,7 @@ This file is for people setting the skill up. The agent's instructions are in [`
 ## How a run works
 
 ```text
-idea check (you decide) → spec (you approve) → design + design review
+idea check (you decide) → spec (you approve) → design + design review (up to 3 rounds)
   → tests before the code → build → gate (checks + protected files) → tests after the code
   → reviews (more for riskier tasks) → fixes (then you decide) → base check, gate, final review
   → final approval (you) → commit or pull request (push only with your separate approval)
@@ -29,7 +29,7 @@ idea check (you decide) → spec (you approve) → design + design review
 | **Architect** | writes the spec and the design; optional, otherwise the lead does it | read-only peer |
 | **Implementer** | writes the code and its unit tests, in its own Git worktree | writing peer |
 | **Tester** | tests from outside, before and after the code: general, regression, security, performance, e2e; optional in `simple` | writing peer |
-| **Reviewer** | independent, read-only review: design, spec, code, UI, security, fixes, the whole change | read-only peer |
+| **Reviewer** | independent, read-only review: design, spec, code, UI, security, fixes, the whole change; can be split by type, with `design` for the architect's work | read-only peer |
 
 Nobody reviews or tests their own work. Every reviewer and tester call is a separate instance: its own process or
 subagent, with a fresh context and only its brief. So code written by `claude` `sonnet-5.6` may be tested and reviewed
@@ -38,6 +38,11 @@ The exception is design: the lead's and the architect's designs and specs are re
 agent on another named model (an entry without a model uses the CLI's default, which may be the same model). The
 config check refuses a setup without such a reviewer. A fresh instance of the same model shares its blind spots:
 another model or agent catches more, so mix them where you can; the lead prefers them when configured.
+
+One instance runs by default: one architect, one implementer per task, one code reviewer per task, and one peer call
+at a time. Listing several entries under a role gives the lead choices, not more calls. The lead may suggest more (a
+second reviewer for a risky task, drafts by two architects) in the call plan it shows at each gate; it runs them only
+when you agree.
 
 Every peer runs through the skill's runner, as a background process or in a visible Herdr pane. The runner gives it a
 clean environment, denies it secret files (`.env`, keys, credentials, `factory.secrets.yml`), refuses briefs and
@@ -249,13 +254,16 @@ roles:
     code:
       - { agent: codex }
       - { agent: claude, model: sonnet-5.6 }
+    design: # codex reviews claude's designs, claude sonnet-5.6 codex's
+      - { agent: codex }
+      - { agent: claude, model: sonnet-5.6 }
     ux: { agent: codex }
     security: { agent: codex }
   tester:
     general: { agent: codex }
     security: { agent: codex }
     e2e: { agent: codex }
-limits: { fix_rounds: 2, question_rounds: 1, peer_timeout_seconds: 1200, parallel_tasks: 2 }
+limits: { fix_rounds: 2, question_rounds: 1, peer_timeout_seconds: 1200, parallel_tasks: 2, design_rounds: 3 }
 checks: [npm ci --prefer-offline, npm run lint, npm test -- --run, npm run build]
 protected_paths: [package.json, package-lock.json, .github/*, "*.config.*", tsconfig.json]
 ui_paths: ["src/components/**", "src/pages/**"]
@@ -269,8 +277,9 @@ project:
   design_system: [src/ui/tokens.ts, src/components/ui/]
 ```
 
-`advanced` requires testers and allows parallel tasks (here at most two at a time). Low- and medium-risk tasks get one
-independent code reviewer, high-risk ones all; a pull request is opened after you approve the push. A change under
+`advanced` requires testers and allows parallel calls (here at most two at a time; the default is one). Low- and
+medium-risk tasks get one independent code reviewer; high-risk ones get all, because this config asks for it (the
+default is one). A pull request is opened after you approve the push. A change under
 `security_paths` adds the security review and security tests; one under `ui_paths` adds the UI review (here done by
 the code reviewers) and e2e tests.
 
@@ -314,9 +323,11 @@ Needs `.agent-workflow/factory.secrets.yml` with `providers.openrouter.api_key` 
 | `limits.fix_rounds` | `2` | fix rounds per task before the lead asks you |
 | `limits.question_rounds` | `1` | extra rounds with a separate architect |
 | `limits.peer_timeout_seconds` | `900` | time limit per peer call |
-| `limits.check_timeout_seconds`, `limits.parallel_tasks` | `1800`, `3` | time limit per check command; tasks at once in `advanced` |
+| `limits.check_timeout_seconds` | `1800` | time limit per check command |
+| `limits.parallel_tasks` | `1` | peer calls of any role running at once; more than one only in `advanced` |
+| `limits.design_rounds` | `3` | design-review rounds at most; they stop early when a round finds nothing Medium or higher |
 | `checks`, `protected_paths` | `[]` | what the gate runs, and the files no task may change unless its scope names them |
-| `review_routing` | `low: 1, medium: all, high: all` | how many independent code reviewers a task gets by its risk |
+| `review_routing` | `low: 1, medium: 1, high: 1` | how many independent code reviewers a task gets by its risk; the lead may suggest more |
 | `always_ask` | payments, auth, migrations, dependencies, CI/deploy config, product decisions | changes you approve before a commit, even with gates off |
 | `delivery` | `commit` | or `pr`: after your push approval, push the branch and open a pull request (never merged by the factory) |
 | `project` | – | purpose, kinds of users, security hot spots, design-system paths: given to reviewers and testers |
@@ -325,8 +336,17 @@ Needs `.agent-workflow/factory.secrets.yml` with `providers.openrouter.api_key` 
 | `spec` | `auto` | spec format: the project's own, else OpenSpec if installed, else the lead asks; or `openspec`, `builtin`, `project` |
 | `spec_dir` | `docs/specs` | where built-in template specs go |
 | `roles.architect.separate_agent` | – | `false` (the lead designs), `true`, or `auto` with `auto_above_tasks` |
+| `roles.reviewer.design` | – | who reviews designs and specs (split reviewer); without it, the code reviewer |
 
 The full reference is [`references/configuration.md`](references/configuration.md).
+
+### Saving usage
+
+Each peer starts with an empty context and reads the project again, so the number of calls drives the cost. The defaults
+keep it low: one instance per role, one call at a time, and a short shared `context.md` the lead writes once and puts at
+the top of every brief. To spend less of your Claude plan, make `codex` the first (or only) entry of `reviewer` (and of
+`reviewer.design` when split), and consider `sonnet-5.6` as the architect for small changes. A long lead session costs
+more on every step: when the lead suggests it at a gate, start a new session and say "resume run RUN".
 
 ## Starting a run
 
@@ -369,7 +389,7 @@ run.
 
 | Problem | Cause and fix |
 | --- | --- |
-| `validate` reports "no independent design reviewer" | the lead's or the architect's design needs a reviewer of another agent, or of the same agent on another named model: add one to `roles.reviewer` |
+| `validate` reports "no independent design reviewer" | the lead's or the architect's design needs a reviewer of another agent, or of the same agent on another named model: add one to `roles.reviewer.design` (or `roles.reviewer.code`, or the unsplit `roles.reviewer`) |
 | `check_agents.py` reports FAIL | the line says why: not logged in, a missing sandbox tool, or a write outside the worktree that succeeded (then do not use that agent as a writing peer) |
 | the baseline gate fails but the checks pass in your project folder | a check needs something a fresh worktree lacks: installed dependencies (add the install command first) or a gitignored local file such as `.env` (make the check work without it) |
 | the gate reports "tracked files changed by the checks" or files it does not ignore | a check rewrites files (`--fix`, snapshot or lockfile updates) or writes output Git does not ignore: change the check or `.gitignore` |

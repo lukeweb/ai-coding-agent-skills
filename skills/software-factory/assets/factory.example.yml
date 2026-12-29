@@ -97,8 +97,9 @@ roles:
     #        an analysis run, chooses more capabilities) than auto_above_tasks
     separate_agent: false
     auto_above_tasks: 4
-    # Several entries: feature runs, independent drafts the lead merges;
-    # analysis runs, each takes different capabilities. A claude architect is
+    # Several entries are choices: the lead uses the first one; drafts by more
+    # (or, in an analysis run, capabilities split among them) only when you
+    # ask. sonnet-5.6 is a cheaper option for small changes. A claude architect is
     # a read-only CLI peer (needs claude sandbox_enforced: true), or add
     # subagent: true to run it as the lead's subagent.
     agents:
@@ -118,18 +119,20 @@ roles:
   # own agent and model; the lead prefers another agent or model. Designs (the
   # lead's or the architect's) need a reviewer of another agent or another
   # named model (an empty model is the CLI default and may be the same).
-  # review_routing sets how many entries review a task; the lead merges
-  # findings.
+  # review_routing sets how many entries review a task (one by default); the
+  # lead merges findings. To save Claude usage, list codex first or only.
   reviewer:
     - { agent: codex } # empty model = CLI default; reviews claude's code
     - { agent: claude, model: sonnet-5.6 } # codex's tests, claude opus-5.6 code
   # ...or split by type; each type is one entry or a list. code is required;
-  # ui (and ux, if given) runs when ui_paths match, security when
-  # security_paths match:
+  # design reviews the architect's (or the lead's) designs and specs, in up
+  # to limits.design_rounds rounds (without it, code does); ui (and ux, if
+  # given) runs when ui_paths match, security when security_paths match:
   # reviewer:
   #   code:
   #     - { agent: codex }
   #     - { agent: antigravity, model: hydrogen-high }
+  #   design:   { agent: codex }
   #   ui:       { agent: openrouter-reviewer, model: google/gemini-2.5-pro }
   #   ux:       { agent: codex }
   #   security: { agent: codex }
@@ -160,7 +163,8 @@ limits:
   question_rounds: 1 # extra rounds with the architect after the first
   peer_timeout_seconds: 900
   check_timeout_seconds: 1800 # per check command in the gate
-  parallel_tasks: 3 # advanced profile only
+  parallel_tasks: 1 # peer calls running at once, any role; >1 advanced only
+  design_rounds: 3 # design-review rounds at most; stops early when clean
 
 spec: auto # auto: the project's format, else OpenSpec if installed, else ask | openspec | builtin | project
 spec_dir: docs/specs # where built-in template specs are stored
@@ -187,10 +191,11 @@ security_paths: [] # globs; a match triggers the security review and tester
 
 # Code reviewers per task by the risk the lead rates (a number or all), taken in
 # list order from the eligible reviewer entries; never fewer than one per part.
+# The lead may suggest more for a task; you decide.
 review_routing:
   low: 1
-  medium: all
-  high: all
+  medium: 1
+  high: 1
 
 # Changes the user approves before a commit even with gates off. Leave out to
 # use the defaults: payments; auth and permissions; migrations; new or upgraded

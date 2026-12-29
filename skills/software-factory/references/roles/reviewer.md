@@ -65,6 +65,10 @@ risks, libraries). Check: every requirement is covered by some task; each task i
 dependencies, and the order works; the approach fits the existing code and conventions (cite them); risks and
 migrations are named; a library choice follows the ranked list; facts are kept apart from assumptions.
 
+**Design or spec, a later round.** The brief lists your earlier findings, the lead's decisions and what changed. Check
+each accepted finding (`fixed`, `not fixed`, `partly fixed`) and whether the changes broke something; do not review the
+unchanged parts again.
+
 **Spec** (task `spec-review`). Feature run: every requirement is testable, unambiguous and has acceptance criteria; no
 contradiction with another requirement or with the code. Analysis run (a spec of today's behaviour): check each claim
 against the code with `path:line`; mark each as true, false (the code does otherwise) or unsupported (no evidence

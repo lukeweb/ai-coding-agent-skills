@@ -19,8 +19,10 @@ existing code into specs of its current behaviour and a report of findings (*Ana
 The kind of run (feature or analysis); the idea, or the capabilities to analyse, and the user's answers; paths to the
 docs, code and existing specs to read; the spec format (OpenSpec, the project's own, or the factory's template, whose
 text is in the brief); what is out of scope. On a second round also the earlier draft and its version, the new
-answers, and whether the spec, the design or both may change. If something needed is missing, make it an open
-question; never guess.
+answers, and whether the spec, the design or both may change. After a design review round: the current version and
+the review findings the lead accepted; change what they need, keep the rest, and bump the version. A context file from
+the lead (`context.md`) opens the brief: start from it and read only the files the task needs. If something needed is
+missing, make it an open question; never guess.
 
 
 ## Work

@@ -9,8 +9,9 @@ Usage:
       Print `agent=A model=M subagent=B transport=T timeout=S engine=E provider=P base_url=U wire_api=W` for entry N
       (1-based, default 1) of ROLE. engine is cli for claude/codex/antigravity; codex or api for an external agent,
       whose key the runner reads from factory.secrets.yml next to CONFIG.
-      ROLE is lead, architect, implementer, reviewer, reviewer.KIND (design, spec, code, ui, ux, security, fix,
-      final: ui, ux and security resolve to their own entries if split, every other kind to reviewer.code), tester, or
+      ROLE is lead, architect, implementer, reviewer, reviewer.KIND (design, spec, code, ui, ux, security, fix, final:
+      design and spec resolve to reviewer.design, ui, ux and security to their own entries if split, every other kind
+      to reviewer.code), tester, or
       tester.general / .security / .regression / .performance / .e2e. A tester type without its own entries resolves
       to tester.general, and with an unsplit tester to tester.
       model is the CLI model id, or empty: then pass no MODEL and the CLI uses its own default.
@@ -61,9 +62,10 @@ BASE_URL = re.compile(r"(https://[A-Za-z0-9.-]+|http://(127\.0\.0\.1|localhost))
 TOP_KEYS = {"profile", "transport", "agents", "roles", "gates", "limits", "spec", "spec_dir", "checks", "ui_paths",
             "security_paths", "protected_paths", "review_routing", "always_ask", "delivery", "project", "dev_ports"}
 LIMIT_DEFAULTS = {"fix_rounds": 2, "question_rounds": 1, "peer_timeout_seconds": 900, "check_timeout_seconds": 1800,
-                  "parallel_tasks": 3}
-# How many eligible code reviewers a task gets, by the risk the lead rates it: a number or "all".
-ROUTING_DEFAULTS = {"low": 1, "medium": "all", "high": "all"}
+                  "parallel_tasks": 1, "design_rounds": 3}
+# How many eligible code reviewers a task gets, by the risk the lead rates it: a number or "all". One by default;
+# the lead may suggest more and the user decides.
+ROUTING_DEFAULTS = {"low": 1, "medium": 1, "high": 1}
 # Changes the user always approves before a commit, even with gates turned off.
 ALWAYS_ASK_DEFAULTS = ["payments and billing", "authentication, authorization and permissions",
                        "database schema or data migrations", "new or upgraded dependencies",
@@ -73,11 +75,12 @@ DEV_PORT_DEFAULTS = {"base": 5100, "step": 10}
 ARCHITECT_KEYS = {"separate_agent", "auto_above_tasks", "agents"}
 MOVED = {"architect_mode": "roles.architect.separate_agent",
          "limits.architect_min_tasks": "roles.architect.auto_above_tasks",
-         "roles.test_author": "roles.tester"}
+         "roles.test_author": "roles.tester", "roles.design_reviewer": "roles.reviewer.design"}
 ROLE_KEYS = {"lead", "architect", "implementer", "reviewer", "tester"}
-REVIEW_TYPES = ("code", "ui", "ux", "security")  # config keys of a split reviewer
+REVIEW_TYPES = ("code", "design", "ui", "ux", "security")  # config keys of a split reviewer
 REVIEW_KINDS = ("design", "spec", "code", "ui", "ux", "security", "fix", "final")  # what the lead asks for
 OWN_REVIEWERS = ("ui", "ux", "security")  # kinds that use their own entries when the reviewer is split
+DESIGN_KINDS = ("design", "spec")  # kinds that go to roles.reviewer.design when it is configured
 TEST_TYPES = ("general", "security", "regression", "performance", "e2e")
 WRITE_ROLES = {"implementer", "tester"}
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
@@ -142,8 +145,9 @@ class Config:
             self.err("limits.peer_timeout_seconds must be from 1 to 86400")
         if not 1 <= self.limits["check_timeout_seconds"] <= 86400:
             self.err("limits.check_timeout_seconds must be from 1 to 86400")
-        if self.limits["parallel_tasks"] < 1:
-            self.err("limits.parallel_tasks must be at least 1")
+        for name in ("parallel_tasks", "design_rounds"):
+            if self.limits[name] < 1:
+                self.err(f"limits.{name} must be at least 1")
         for key in ("checks", "ui_paths", "security_paths", "protected_paths", "always_ask"):
             value = d.get(key, [])
             if value is not None and not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
@@ -495,21 +499,24 @@ class Config:
     def _check_independence(self):
         """Code and tests: every separate call is independent (its own process or subagent, a fresh context), also on
         the same agent and model, so any configured reviewer or tester will do. Designs and specs, by the lead or an
-        architect, need a code reviewer that is not a possible author (same_author)."""
-        reviewers = self.entries.get("reviewer", self.entries.get("reviewer.code", []))
+        architect, need a design reviewer (roles.reviewer.design, else the code reviewer) that is not a possible
+        author (same_author)."""
+        key = self.reviewer_key("design")
+        reviewers = self.entries.get(key, [])
+        role = "roles.reviewer.design" if key == "reviewer.design" else "the code reviewer"
         designers = list(self.entries.get("architect", [])) or [(self.lead_agent, self.lead_model)]
         if self.architect_separate == "auto":
             designers.append((self.lead_agent, self.lead_model))
         for author in dict.fromkeys(designers):
             if not [e for e in reviewers if not same_author(e, author)]:
                 who = author[0] + (f" {author[1]}" if author[1] else " (CLI default)")
-                self.err(f"no independent design reviewer for {who}; the lead's and the architect's designs need a "
-                         "reviewer of another agent, or of the same agent on another model")
+                self.err(f"no independent design reviewer for {who} in {role}; the lead's and the architect's designs "
+                         "need a reviewer of another agent, or of the same agent on another model")
 
     def reviewer_key(self, kind):
-        """The entries that do review KIND: ui, ux and security their own if split, every other kind the code
-        reviewer."""
-        own = (f"reviewer.{kind}",) if kind in OWN_REVIEWERS else ()
+        """The entries that do review KIND: design and spec reviewer.design, ui, ux and security their own, when
+        the reviewer is split and has them; every other kind the code reviewer."""
+        own = (f"reviewer.{kind}",) if kind in OWN_REVIEWERS else ("reviewer.design",) if kind in DESIGN_KINDS else ()
         for key in own + ("reviewer.code", "reviewer"):
             if key in self.entries:
                 return key

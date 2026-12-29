@@ -27,7 +27,10 @@ gitignored.
 
 - `state.md`: a summary of three to five bullets at the top, then scope, base commit, assignments, workspaces,
   worktrees with their seed, result and fix commits and ranges (and their removal), the dependency install per
-  worktree, approvals, open questions, and each peer call's duration (the runner prints it).
+  worktree, approvals, open questions, calls that belong to no task (architect, design and spec reviews, with their
+  rounds), and each peer call's duration (the runner prints it).
+- `context.md`: the shared context the lead writes once and appends to every brief (`roles/lead.md`, *Calling a
+  peer*): purpose, structure, key files, conventions and the run's decisions; no secrets.
 - `state.json`: the task list with stages, calls, commits, gates and fix rounds, written only by
   `scripts/factory_state.py` (`roles/lead.md`, *Run state*); `status.html`, if written, is a read-only page of it.
 - `gates/`: the gate's reports (`baseline.md`, `TASK-rN.md`, `final.md`), each bound to the commit it tested.

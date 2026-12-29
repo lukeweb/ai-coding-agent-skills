@@ -42,9 +42,9 @@ agent may open. `scripts/factory_config.py validate` checks the config; `resolve
 | Role | Does | Access | Simple | Advanced | Several entries | File |
 | --- | --- | --- | --- | --- | --- | --- |
 | **Lead** | Judges the idea, talks to the user, owns spec, tasks and decisions, integrates, delivers; designs when no architect is used; never implements, reviews or writes tests | write | required | required | no | `roles/lead.md` |
-| **Architect** | Writes the spec (what) and the design (how) from the lead's brief; in an analysis run, specs of the current code and a findings report. The lead itself unless `roles.architect.separate_agent` asks for a separate agent | read | optional | optional | feature: independent drafts; analysis: capabilities split | `roles/architect.md` |
-| **Implementer** | Code and its unit tests, following the project's standards | write | required | required | tasks shared by size, risk and strengths | `roles/implementer.md` |
-| **Reviewer** | Independent read-only review: design, spec, code, UI, security, fixes, the final change; can be split into code, UI and security | read | required | required | every non-author reviews | `roles/reviewer.md` |
+| **Architect** | Writes the spec (what) and the design (how) from the lead's brief; in an analysis run, specs of the current code and a findings report. The lead itself unless `roles.architect.separate_agent` asks for a separate agent | read | optional | optional | choices: the first is used; more only on request | `roles/architect.md` |
+| **Implementer** | Code and its unit tests, following the project's standards | write | required | required | one per task, by size, risk and strengths | `roles/implementer.md` |
+| **Reviewer** | Independent read-only review: design, spec, code, UI, security, fixes, the final change; can be split into code, design, UI, UX and security | read | required | required | `review_routing` per task, one by default | `roles/reviewer.md` |
 | **Tester** | Tests from outside, before and after the code: general, regression, security, performance, e2e | write | optional | required | one: every type; split: one type each | `roles/tester.md` |
 
 Each role has one file under `references/roles/`, which is both its specification and its instructions. Without an
@@ -64,9 +64,13 @@ Agents exchange work only through self-contained brief and result files, via `sc
 - No call reviews or tests its own work, and the lead never reviews or tests. Every reviewer and tester call is a
   separate instance (its own process or subagent, a fresh context, only its brief), so it is independent of the code
   and tests it checks even on the author's agent and model. The lead's and the architect's designs and specs are the
-  exception: their reviewer is another agent, or the same agent on another named model (no model: possibly the same).
+  exception: their reviewer (`reviewer.design`, else the code reviewer) is another agent, or the same agent on another
+  named model (no model: possibly the same).
   Prefer another agent or model where one is configured. If no reviewer is available, stop and ask the user.
 - A required role without an agent stops the run; never substitute silently.
+- One instance by default: one architect, one implementer per task, one code reviewer per task, and one peer call at a
+  time (`limits.parallel_tasks`). More only when the user asks; the lead may suggest it. Every gate message gives the
+  call plan for the next phase. Each brief starts with the run's shared `context.md` (`roles/lead.md`).
 - The lead runs tests, lint and build through the gate (`scripts/gate.py`): the configured `checks` on one commit
   (none configured fails), failing on changes to `protected_paths`; only real exit codes count. No tester or reviewer
   sees a commit that failed the gate. Task stages are recorded only through `scripts/factory_state.py`, which refuses
@@ -86,7 +90,7 @@ Agents exchange work only through self-contained brief and result files, via `sc
 
 ## Stages
 
-Feature run: intake → idea check (**user decides**) → spec (**user approves**) → design and design review → tests
+Feature run: intake → idea check (**user decides**) → spec (**user approves**) → design and design review rounds → tests
 before the code (testers, if configured) → build → gate → tests after the code → review (as many reviewers as the
 task's risk asks for) → fix (at most `limits.fix_rounds`, then the user decides) → base check, gate and final review →
 final approval (**user**) → deliver (a commit, or a pull request with `delivery: pr`).

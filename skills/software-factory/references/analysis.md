@@ -13,12 +13,14 @@ delivers specs of the current behaviour and a report of findings.
 3. **Analyse.** A separate architect (`roles.architect.separate_agent`): `true`, always; `false`, never; `auto`, when
    the user chose more capabilities than `auto_above_tasks` (each capability counts as one task; record the count in
    `state.md`). Without an
-   architect, do the architect's *Analysis work* yourself. With several architect entries, give each a different set
-   of capabilities (task `analysis-architect`), not the same brief; with one architect and a large map, send one brief
-   per group of capabilities. Save each peer's specs yourself where the spec format keeps them, and its report items
-   in `analysis-report.md`.
-4. **Review.** Each spec goes to one `reviewer.spec` entry of another agent, or another model, than the one that wrote
-   that spec (task `spec-review-reviewer`, `references/roles/reviewer.md` appended), which checks each claim against
+   architect, do the architect's *Analysis work* yourself. Use the first architect entry; with a large map, send one
+   brief per group of capabilities (task `analysis-architect`), one after another: finish the first group, its
+   review included, before the next, so a problem shows early and a usage limit loses at most one call. Other
+   architect entries take groups only when the user asks; then each gets a different set, not the same brief. Save
+   each peer's specs yourself where the spec format keeps them, and its report items in `analysis-report.md`.
+4. **Review.** Each spec goes to one `reviewer.spec` entry (`reviewer.design`, else `code`) of another agent, or
+   another model, than the one that wrote that spec (task `spec-review-reviewer`, `references/roles/reviewer.md`
+   appended), in at most `limits.design_rounds` rounds (`roles/lead.md`, step 5). It checks each claim against
    the code: true, false or unsupported, with `path:line`, and important behaviour missing. Decide on each finding as
    usual. Analysis runs change no code, so no tester runs; test gaps go into the report (`T` items).
 5. **Approve.** Show the user the specs and the report. The user approves the specs (gate `spec`) and picks which

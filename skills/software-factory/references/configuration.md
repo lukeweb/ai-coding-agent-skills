@@ -24,13 +24,13 @@ file; the skill does not use other skills' configuration.
 | `agents.<name>` | CLI agents: `sandbox_enforced` (bool), `models` (short names). External agents: see below. Both: `strengths` and `model_strengths` | – |
 | `roles` | see below | – |
 | `gates` | `idea` (in an analysis run: the capability map), `spec`, `final`: true (the lead waits for the user) or false (the lead decides, records it and tells the user; `roles/lead.md`, *Gates*) | all true |
-| `limits` | `fix_rounds`, `question_rounds`, `peer_timeout_seconds`, `check_timeout_seconds` (per check command in the gate), `parallel_tasks` (`advanced`) | 2, 1, 900, 1800, 3 |
+| `limits` | `fix_rounds`, `question_rounds`, `peer_timeout_seconds`, `check_timeout_seconds` (per check command in the gate), `parallel_tasks` (peer calls running at once, of any role; more than 1 only in `advanced`), `design_rounds` (design-review rounds at most) | 2, 1, 900, 1800, 1, 3 |
 | `spec` | `auto` (the format the project uses, else OpenSpec if installed, else ask the user), `openspec`, `builtin`, `project` (the project's own format) | `auto` |
 | `spec_dir` | relative path where built-in template specs are stored | `docs/specs` |
 | `checks` | commands the gate (`scripts/gate.py`) runs in order in a fresh worktree, which has no installed dependencies and no gitignored local files (`.env`): start with the install command. Each must exit 0, be non-interactive and not change tracked files (no `--fix`, no snapshot or lockfile updates) or leave files Git does not ignore; the gate fails otherwise. With none, every gate fails: nothing would be verified | `[]` |
 | `protected_paths` | globs (`*` also matches `/`) of files no task may change, add or delete unless its approved scope names them: the files that define the checks (`package.json`, `Makefile`, CI workflows, test and lint config). The gate fails a change to one | `[]` |
 | `ui_paths`, `security_paths` | globs that trigger the UI (and UX) and security reviews, and the e2e and security testers | `[]` |
-| `review_routing` | `low`, `medium`, `high`: how many eligible code reviewers a task of that risk gets, a number or `all` (in list order, so put the one you prefer for small tasks first) | 1, all, all |
+| `review_routing` | `low`, `medium`, `high`: how many eligible code reviewers a task of that risk gets, a number or `all` (in list order, so put the one you prefer first). The lead may suggest more for a task; the user decides | 1, 1, 1 |
 | `always_ask` | kinds of change the user approves before a commit even with gates off | payments; auth and permissions; migrations; new or upgraded dependencies; CI, build and deploy config; spec assumptions that are product decisions |
 | `delivery` | `commit` (a local commit), `pr` (after the push approval, push the run's branch and open a pull request; never merged by the factory) | `commit` |
 | `project` | `purpose` (text), `users`, `security_hotspots`, `design_system` (lists of text or paths): passed into design, UI, UX and security review and tester briefs | – |
@@ -53,9 +53,9 @@ size, risk and strengths (`roles/lead.md`, *Assigning tasks*).
 | Role | Required | Entries | Several entries mean |
 | --- | --- | --- | --- |
 | `lead` | yes | exactly one | – |
-| `architect` | no: without it the lead is the architect | see *Architect* | feature run: each drafts independently, the lead compares and merges; analysis run: each analyses different capabilities |
-| `implementer` | yes | one or a list | the lead shares tasks among them, one implementer per task |
-| `reviewer` | yes | one, a list, or split by type | each task is reviewed by as many entries as `review_routing` gives, each a separate call; the lead prefers entries of another agent or model than the author; the lead merges findings (`roles/lead.md`, *Reviews*) |
+| `architect` | no: without it the lead is the architect | see *Architect* | choices: the lead uses the first entry; several drafting at once only when the user asks |
+| `implementer` | yes | one or a list | choices: each task goes to one entry the lead picks; a second entry is not a second call |
+| `reviewer` | yes | one, a list, or split by type | each task is reviewed by as many entries as `review_routing` gives (one by default), each a separate call; `design`: one design review per round; the lead prefers entries of another agent or model than the author; the lead merges findings (`roles/lead.md`, *Reviews*) |
 | `tester` | `advanced` only; optional in `simple` | one, a list, or split by type | see *Tester* |
 
 ### Architect
@@ -70,15 +70,24 @@ architect:
     - { agent: claude, model: opus-5.6 }
 ```
 
-`separate_agent` defaults to `true`, `auto_above_tasks` to 4. A plain entry or list (`architect: { agent: codex }`)
-means `separate_agent: true` with those agents; no `roles.architect` means the lead. The old keys `architect_mode` and
-`limits.architect_min_tasks` are errors that name their new place.
+`separate_agent` defaults to `true`, `auto_above_tasks` to 4. With several entries the lead uses the first; it may
+suggest drafts by more of them at the `idea` gate, and runs them only when the user agrees. A plain entry or list
+(`architect: { agent: codex }`) means `separate_agent: true` with those agents; no `roles.architect` means the lead. The
+old keys `architect_mode` and `limits.architect_min_tasks` are errors that name their new place.
 
-A split reviewer has the keys `code` (required), `ui`, `ux` and `security`, each one entry or a list. `ui` (and `ux`,
+### Reviewer
+
+A split reviewer has the keys `code` (required), `design`, `ui`, `ux` and `security`, each one entry or a list.
+`design` reviews what the architect, or the lead without one, writes: designs, specs and the analysis report (kinds
+`design` and `spec`); without it, the `code` entries do. Each design goes through at most `limits.design_rounds`
+rounds: a review, the lead's decision on each finding, a revision by its author, and the next review of the changes
+and the earlier findings. The rounds stop early when a review has no accepted Medium or higher finding.
+`roles.design_reviewer` is an error that names `roles.reviewer.design`. `ui` (and `ux`,
 when split) runs when the change touches `ui_paths`, `security` when it touches `security_paths` or the spec has
 security requirements. Without a split, one reviewer covers every kind that applies, and the UI review covers the UX
 too. Review kinds (`roles/reviewer.md`): `design`, `spec`, `code`, `ui`, `ux`, `security`, `fix`, `final`; `resolve
-reviewer.KIND` gives `ui`, `ux` and `security` their own entries when split and every other kind the `code` entries.
+reviewer.KIND` gives `design` and `spec` the `design` entries, and `ui`, `ux` and `security` their own, when split
+and configured; every other kind gets the `code` entries.
 How many code reviewers a task gets follows its risk (`review_routing`), never fewer than one eligible reviewer per
 part.
 
@@ -172,12 +181,12 @@ authenticated request to `/responses`. A real OpenRouter call and a full Codex-e
   runs with the lead's permissions). `strengths` and `model_strengths` hold lists of strings, for the agent's own
   models.
 - Independence: every reviewer and tester call is a separate instance (its own process or subagent, a fresh context,
-  only its brief), so for code and tests any entry is independent, also on the author's agent and model; the lead
-  never reviews or tests. Designs and specs are the exception: every designer (the architect entries, the lead
-  without one, both with `auto`) needs a code reviewer that is another agent, or the same agent on another named
-  model; an entry with no model (the CLI default) may be that model, and a subagent counts as the entry it names. At
-  run time `factory_state.py call --by` records which entry made each call and refuses one that is not an entry of
-  the call's role.
+  only its brief), so for code and tests any entry is independent, also on the author's agent and model; the lead never
+  reviews or tests. Designs and specs are the exception: every designer (the architect entries, the lead without one,
+  both with `auto`) needs a design reviewer (`reviewer.design`, else the `code` reviewer) that is another agent, or the
+  same agent on another named model; an entry with no model (the CLI default) may be that model, and a subagent counts
+  as the entry it names. At run time `factory_state.py call --by` records which entry made each call and refuses one
+  that is not an entry of the call's role.
 
 The script cannot check that a CLI really enforces its sandbox, that a model is still offered, or that the user gave
 an approval.

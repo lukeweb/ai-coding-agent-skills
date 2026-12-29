@@ -173,10 +173,11 @@ class Invalid(unittest.TestCase):
     def test_run_settings_defaults(self):
         cfg = config()
         self.assertEqual(cfg.errors, [])
-        self.assertEqual(cfg.routing, {"low": 1, "medium": "all", "high": "all"})
+        self.assertEqual(cfg.routing, {"low": 1, "medium": 1, "high": 1})
         self.assertEqual(cfg.delivery, "commit")
         self.assertEqual(cfg.limits["check_timeout_seconds"], 1800)
-        self.assertEqual(cfg.limits["parallel_tasks"], 3)
+        self.assertEqual(cfg.limits["parallel_tasks"], 1)
+        self.assertEqual(cfg.limits["design_rounds"], 3)
         self.assertEqual(len(cfg.always_ask), 6)
         self.assertEqual(cfg.protected_paths, [])
 
@@ -357,6 +358,40 @@ class Invalid(unittest.TestCase):
         self.assertError(config(roles__architect={"separate_agent": "auto", "agents": [{"agent": "codex"}]},
                                 roles__reviewer=[{"agent": "codex"}]),
                          "no independent design reviewer for codex")
+
+    def test_reviewer_design_takes_design_and_spec_reviews(self):
+        cfg = config(roles__reviewer={"code": {"agent": "claude", "model": "opus-5.6"},
+                                      "design": [{"agent": "claude", "model": "sonnet-5.5"}]},
+                     roles__architect={"agent": "codex"})
+        self.assertEqual(cfg.errors, [])
+        for kind in ("design", "spec"):
+            self.assertEqual(cfg.resolve(f"reviewer.{kind}", 1)[:2], ("claude", "claude-sonnet-5-5"))
+        self.assertEqual(cfg.resolve("reviewer.code", 1)[:2], ("claude", "claude-opus-5-6"))
+
+    def test_design_reviews_fall_back_to_the_code_reviewer(self):
+        cfg = config()
+        self.assertEqual(cfg.errors, [])
+        self.assertEqual(cfg.resolve("reviewer.design", 1)[0], "codex")
+        cfg = config(roles__reviewer={"code": {"agent": "codex"}, "security": {"agent": "codex"}})
+        self.assertEqual(cfg.resolve("reviewer.spec", 1)[0], "codex")
+
+    def test_reviewer_design_must_be_independent_of_the_designers(self):
+        # the code reviewer would be independent, but the design reviewer is the architect's own agent and model
+        self.assertError(config(roles__reviewer={"code": {"agent": "claude", "model": "sonnet-5.5"},
+                                                 "design": {"agent": "codex"}},
+                                roles__architect={"agent": "codex"}),
+                         "no independent design reviewer for codex (CLI default) in roles.reviewer.design")
+        self.assertError(config(roles__reviewer={"code": {"agent": "codex"},
+                                                 "design": {"agent": "codex", "subagent": True}}),
+                         "a subagent must be the lead's agent")
+
+    def test_top_level_design_reviewer_moved(self):
+        self.assertError(config(roles__design_reviewer={"agent": "codex"}),
+                         "roles.design_reviewer moved to roles.reviewer.design")
+
+    def test_limits_must_be_at_least_one(self):
+        self.assertError(config(limits={"design_rounds": 0}), "limits.design_rounds must be at least 1")
+        self.assertError(config(limits={"parallel_tasks": 0}), "limits.parallel_tasks must be at least 1")
 
     def test_cli_default_model_may_be_the_same(self):
         from factory_config import same_author
