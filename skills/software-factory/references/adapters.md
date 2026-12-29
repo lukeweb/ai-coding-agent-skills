@@ -25,10 +25,11 @@ With `herdr` outside Herdr, the runner fails; it never falls back to `background
 | external with `engine: api` | text only: it cannot read files, so put the code or diff in the brief | no |
 
 A writing peer does not commit in its worktree; the lead commits an accepted result there (`result: TNN`, on the
-worktree's own branch). A `claude` peer is the same agent as a `claude`
-lead. Claude write mode uses `--restricted` (user and project settings ignored), `--permission-mode dontAsk` and the
-settings from `scripts/lib/secret_paths.py claude-settings write WORKDIR`: its shell commands cannot read the primary
-tree, only the worktree and the repository's `.git`.
+worktree's own branch). Independence is judged by entry (agent and model, `configuration.md`, *Validation*), not by
+how it runs: a `claude` peer on the lead's model is not independent of the lead. Claude write mode uses `--restricted`
+(user and project settings ignored), `--permission-mode dontAsk` and the settings from `scripts/lib/secret_paths.py
+claude-settings write WORKDIR`: its shell commands cannot read the primary tree, only the worktree and the
+repository's `.git`.
 
 A subagent (`subagent: true`) does not go through the runner or an adapter: the lead's tool starts it, with the
 lead's permissions (`roles/lead.md`, *Running a subagent*).

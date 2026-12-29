@@ -27,7 +27,7 @@ file; the skill does not use other skills' configuration.
 | `limits` | `fix_rounds`, `question_rounds`, `peer_timeout_seconds`, `check_timeout_seconds` (per check command in the gate), `parallel_tasks` (`advanced`) | 2, 1, 900, 1800, 3 |
 | `spec` | `auto` (the format the project uses, else OpenSpec if installed, else ask the user), `openspec`, `builtin`, `project` (the project's own format) | `auto` |
 | `spec_dir` | relative path where built-in template specs are stored | `docs/specs` |
-| `checks` | commands the gate (`scripts/gate.py`) runs in order in a worktree; each must exit 0, be non-interactive and not rewrite files (no `--fix`, no snapshot updates). With none, every gate fails: nothing would be verified | `[]` |
+| `checks` | commands the gate (`scripts/gate.py`) runs in order in a fresh worktree, which has no installed dependencies and no gitignored local files (`.env`): start with the install command. Each must exit 0, be non-interactive and not change tracked files (no `--fix`, no snapshot or lockfile updates) or leave files Git does not ignore; the gate fails otherwise. With none, every gate fails: nothing would be verified | `[]` |
 | `protected_paths` | globs (`*` also matches `/`) of files no task may change, add or delete unless its approved scope names them: the files that define the checks (`package.json`, `Makefile`, CI workflows, test and lint config). The gate fails a change to one | `[]` |
 | `ui_paths`, `security_paths` | globs that trigger the UI (and UX) and security reviews, and the e2e and security testers | `[]` |
 | `review_routing` | `low`, `medium`, `high`: how many eligible code reviewers a task of that risk gets, a number or `all` (in list order, so put the one you prefer for small tasks first) | 1, all, all |
@@ -55,7 +55,7 @@ size, risk and strengths (`roles/lead.md`, *Assigning tasks*).
 | `lead` | yes | exactly one | – |
 | `architect` | no: without it the lead is the architect | see *Architect* | feature run: each drafts independently, the lead compares and merges; analysis run: each analyses different capabilities |
 | `implementer` | yes | one or a list | the lead shares tasks among them, one implementer per task |
-| `reviewer` | yes | one, a list, or split by type | each part of a task is reviewed by every entry whose agent did not write it; the lead merges findings (`roles/lead.md`, *Reviews*) |
+| `reviewer` | yes | one, a list, or split by type | each part of a task is reviewed by independent entries (not its author's agent on the same model), as many as `review_routing` gives; the lead merges findings (`roles/lead.md`, *Reviews*) |
 | `tester` | `advanced` only; optional in `simple` | one, a list, or split by type | see *Tester* |
 
 ### Architect
@@ -93,11 +93,12 @@ tester: { agent: codex }        # one entry or a list: these agents do every typ
 tester:                         # or split by type; each one entry or a list
   general: { agent: codex }     # required; takes every type without its own entries
   security: { agent: codex, model: ~ }
-  e2e: { agent: claude, model: sonnet-5.5 }
+  e2e: { agent: claude, model: sonnet-5.6 }
 ```
 
-A tester is a write role (own worktree). For every type, some tester agent must differ from each implementer agent,
-and some code reviewer must differ from each tester agent (a tester's tests are reviewed like code).
+A tester is a write role (own worktree). For every type, some tester entry must be independent of each implementer
+entry, and some code reviewer of each tester entry (a tester's tests are reviewed like code). *Independent* is defined
+under *Validation*.
 `roles.test_author` is an error that names `roles.tester`.
 
 Address an entry as `ROLE N` (1-based), for example `factory_config.py resolve reviewer.code 2` or
@@ -110,7 +111,7 @@ Optional hints for choosing an entry; any short phrases. `strengths` is a list f
 
 ```yaml
 claude:
-  models: [opus-5.6, sonnet-5.5, haiku-5.5]
+  models: [opus-5.6, sonnet-5.6, haiku-5.5]
   strengths: [design, debugging]
   model_strengths:
     haiku-5.5: [simple tasks, boilerplate, docs]
@@ -171,12 +172,15 @@ authenticated request to `/responses`. A real OpenRouter call and a full Codex-e
 - `subagent` is a boolean, not allowed on `lead`, and `true` only with the lead's agent; a subagent is a warning (it
   runs with the lead's permissions). `strengths` and `model_strengths` hold lists of strings, for the agent's own
   models.
-- Independence, judged by agent identity (a `claude` peer or subagent is the same agent as a `claude` lead): every
-  implementer and every designer (the architect, or the lead without one) has a code reviewer from another agent, and
-  so does every implementer for each configured `ui`, `ux` and `security` review; every implementer has, for each test
-  type, a tester from another agent, and every tester a code reviewer from another agent (when testers are
-  configured). If the lead cannot find one at run time, it stops and asks the user; a review by the same agent never
-  counts as independent.
+- Independence, judged by entry: an entry is independent of an author when it is another agent, or the same agent on
+  another named model (`claude` `opus-5.6` may review `claude` `sonnet-5.6`). The same agent on the same model, or
+  with no model on either side (the CLI default may be that model), is not independent; a subagent counts as the
+  entry it names, and the lead as its own entry when it designs. Every implementer entry and every designer (the
+  architect, or the lead without one) has an independent code reviewer, and so does every implementer for each
+  configured `ui`, `ux` and `security` review; every implementer has, for each test type, an independent tester, and
+  every tester an independent code reviewer (when testers are configured). At run time `factory_state.py call --by`
+  refuses a test or review by a possible author; if the lead cannot find an independent entry, it stops and asks
+  the user.
 
 The script cannot check that a CLI really enforces its sandbox, that a model is still offered, or that the user gave
 an approval.

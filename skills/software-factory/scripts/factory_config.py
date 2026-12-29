@@ -32,6 +32,7 @@ import sys
 MODELS = {
     "claude": {
         "opus-5.6": "claude-opus-5-6",
+        "sonnet-5.6": "claude-sonnet-5-6",
         "sonnet-5.5": "claude-sonnet-5-5",
         "haiku-5.5": "claude-haiku-5-5",
     },
@@ -411,7 +412,7 @@ class Config:
         if not lead:
             return
         self.entries["lead"] = lead
-        self.lead_agent = lead[0][0]
+        self.lead_agent, self.lead_model = lead[0]
         if self.agents.get(self.lead_agent, {}).get("engine", "cli") != "cli":
             self.err("roles.lead must be the CLI agent running this skill, not an external agent")
         if roles.get("implementer") is None:
@@ -492,35 +493,40 @@ class Config:
             self.err(f"agent {agent}: {e}")
 
     def _check_independence(self):
-        code_reviewers = {a for a, _ in self.entries.get("reviewer", self.entries.get("reviewer.code", []))}
-        implementers = sorted({a for a, _ in self.entries["implementer"]})  # once per agent, not per model
-        for agent in implementers:
-            if not code_reviewers - {agent}:
-                self.err(f"no independent code reviewer for implementer {agent}; add a reviewer with another agent")
+        """An entry is independent of an author unless it may be the same model of the same agent (same_author)."""
+        def free(pool, author):
+            return [e for e in pool if not same_author(e, author)]
+
+        def name(entry):
+            return entry[0] + (f" {entry[1]}" if entry[1] else " (CLI default)")
+
+        hint = "add one with another agent, or the same agent on another model"
+        code_reviewers = self.entries.get("reviewer", self.entries.get("reviewer.code", []))
+        implementers = list(dict.fromkeys(self.entries["implementer"]))
+        for author in implementers:
+            if not free(code_reviewers, author):
+                self.err(f"no independent code reviewer for implementer {name(author)}; {hint}")
             for kind in OWN_REVIEWERS:
-                typed = {a for a, _ in self.entries.get(f"reviewer.{kind}", [])}
-                if typed and not typed - {agent}:
-                    self.err(f"no independent {kind} reviewer for implementer {agent}; add one with another agent")
-        designers = {a for a, _ in self.entries.get("architect", [])} or {self.lead_agent}
+                typed = self.entries.get(f"reviewer.{kind}", [])
+                if typed and not free(typed, author):
+                    self.err(f"no independent {kind} reviewer for implementer {name(author)}; {hint}")
+        designers = list(self.entries.get("architect", [])) or [(self.lead_agent, self.lead_model)]
         if self.architect_separate == "auto":
-            designers.add(self.lead_agent)
-        for agent in designers:
-            if not code_reviewers - {agent}:
-                self.err(f"no independent design reviewer for {agent}; add a reviewer with another agent")
+            designers.append((self.lead_agent, self.lead_model))
+        for author in dict.fromkeys(designers):
+            if not free(code_reviewers, author):
+                self.err(f"no independent design reviewer for {name(author)}; {hint}")
         for kind in TEST_TYPES:
             key = self.tester_key(kind)
             if key is None:
                 continue
-            testers = {a for a, _ in self.entries[key]}
-            for agent in implementers:
-                if not testers - {agent}:
-                    self.err(f"no independent {kind} tester for implementer {agent}; "
-                             f"{key} needs an agent other than {agent}")
-        tester_agents = sorted({a for k, v in self.entries.items() if k.split(".")[0] == "tester" for a, _ in v})
-        for agent in tester_agents:
-            if not code_reviewers - {agent}:
-                self.err(f"no independent reviewer for tests written by tester {agent}; add a reviewer with another "
-                         "agent")
+            for author in implementers:
+                if not free(self.entries[key], author):
+                    self.err(f"no independent {kind} tester for implementer {name(author)}; {key}: {hint}")
+        testers = dict.fromkeys(e for k, v in self.entries.items() if k.split(".")[0] == "tester" for e in v)
+        for author in testers:
+            if not free(code_reviewers, author):
+                self.err(f"no independent reviewer for tests written by tester {name(author)}; {hint}")
 
     def reviewer_key(self, kind):
         """The entries that do review KIND: ui, ux and security their own if split, every other kind the code
@@ -566,6 +572,13 @@ class Config:
             if info["engine"] == "api":
                 extra["wire_api"] = ""
         return agent, model_id, sub, self.transport, self.limits["peer_timeout_seconds"], extra
+
+
+def same_author(a, b):
+    """True when entries a and b, (agent, model), may be the same author: the same agent on the same model, or on
+    a model that is not named (the CLI's default may be that model). Another model of the same agent is independent;
+    a subagent counts as the entry it names."""
+    return a[0] == b[0] and (a[1] is None or b[1] is None or a[1] == b[1])
 
 
 def load(path):

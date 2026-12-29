@@ -17,15 +17,18 @@ Script paths are relative to this skill's directory; run them from the project r
    only when `factory.yml` is missing, invalid or being changed. Create `.agent-workflow/runs/YYYYMMDD-HHMMSS-slug/`
    (`references/handoff-protocol.md`) and its state (with no `checks` configured every gate fails: ask the user for
    the project's test, lint and build commands first): `python3 scripts/factory_state.py RUN init --base SHA --kind
-   feature|analysis --fix-rounds N` (*Run state*). Run the gate once as a baseline in the primary tree: `python3
-   scripts/gate.py . BASE RUN/gates/baseline.md --dirty`; a failing baseline is reported, not fixed. If a check's
-   output lists files under `.agent-workflow/` (a test runner or linter that does not read `.gitignore` also scans the
-   worktrees), tell the user to exclude that folder in the tool's config. Run `git status --porcelain` (names only;
-   never open a listed secret file). Uncommitted or untracked changes are not in any worktree: tell the user which,
-   and ask them to commit or stash them, or to confirm they are outside the run's scope (record that; never stage
-   them). Never commit, stash or discard them yourself. Note which gates are off (*Gates*). Before the first change to
-   the project (a task or a spec file), create the run's branch from the base commit (a git branching skill if
-   installed) and record it in `state.md`.
+   feature|analysis --fix-rounds N` (*Run state*). Run the gate once as a baseline where every task will run, in a
+   fresh worktree of the base: `git worktree add --detach .agent-workflow/worktrees/baseline BASE`, `python3
+   scripts/gate.py .agent-workflow/worktrees/baseline BASE RUN/gates/baseline.md`, then remove that worktree. A
+   failing baseline is reported, not fixed: a check that passes in the primary tree but fails there needs something a
+   worktree lacks (installed dependencies, a gitignored local file such as `.env`); tell the user, and never copy a
+   secret file into a worktree. If a check's output lists files under `.agent-workflow/` (a tool that does not read
+   `.gitignore` scans the worktrees), tell the user to exclude that folder in the tool's config. Run `git status
+   --porcelain` (names only; never open a listed secret file). Uncommitted or untracked changes are not in any
+   worktree: tell the user which, and ask them to commit or stash them, or to confirm they are outside the run's scope
+   (record that; never stage them). Never commit, stash or discard them yourself. Note which gates are off (*Gates*).
+   Before the first change to the project (a task or a spec file), create the run's branch from the base commit (a git
+   branching skill if installed) and record it in `state.md`.
 2. **Kind of run.** A feature run builds something; an analysis run analyses existing code and writes missing specs
    and a findings report (bugs, security, performance, missing features, proposals). Tell the user which you think it
    is. For an analysis run, follow `references/analysis.md` from here instead of steps 4–7.
@@ -50,7 +53,8 @@ Script paths are relative to this skill's directory; run them from the project r
      keeps them (the built-in template in `spec_dir`), the analysis report (`references/analysis.md`) and the design
      with its facts and assumptions in the run folder, recording each version in `state.md`; research and verify
      library candidates yourself (`references/libraries.md`); ask the open questions in one batch, at most
-     `limits.question_rounds` rounds. Your design still goes to a reviewer of another agent.
+     `limits.question_rounds` rounds. Your design still goes to an independent reviewer (*Reviews*): not your agent on
+     your model.
    - With one (`true`, or `auto` above the limit): do not read that file; append it to the brief with a shell
      command (`cat`). With the built-in spec format, append `assets/spec-template.md` too. Send every architect entry
      the same brief (idea, answers, paths, spec format, out of scope). Merge their drafts, noting what came from
@@ -187,16 +191,16 @@ the reason in `state.md`:
 | Type | When |
 | --- | --- |
 | `general` | every task |
-| `regression` | the task changes existing code (also a bug fix, a migration, a changed public interface); tests for
-existing code |
+| `regression` | the task changes existing code (also a bug fix, a migration, a changed public interface); tests for existing code |
 | `security` | the change touches `security_paths`, or the spec has security requirements |
 | `performance` | the spec has performance criteria, or the task fixes an analysis `P` item |
 | `e2e` | the change touches `ui_paths`, or the spec describes user flows the task changes |
 
-Resolve each type with `factory_config.py resolve tester.TYPE [N]`; its agent must differ from the task's
-implementer agent. Append `references/roles/tester.md` to every `test` brief without reading it, and name the type,
-the phase, the criteria with IDs, the files in scope (shared fixtures included only when the tester may change them)
-and, after the code, which tests the implementer wrote.
+Resolve each type with `factory_config.py resolve tester.TYPE [N]`; it must not be a possible author of the task's
+code (*Reviews*, *Eligible*), so choose the task's implementer and testers together. Append
+`references/roles/tester.md` to every `test` brief without reading it, and name the type, the phase, the criteria with
+IDs, the files in scope (shared fixtures included only when the tester may change them) and, after the code, which
+tests the implementer wrote.
 
 1. **Before the code.** For each chosen type, a `test` brief (phase *before*, call kind `test`) on a worktree from
    the base commit:
@@ -225,9 +229,11 @@ Each review is one call with its own `TNN`, a review kind and `references/roles/
 reading it; record `TNN reviews TMM` in `state.md`. Resolve the entries with `factory_config.py resolve
 reviewer.KIND [N]` (`design`, `spec`, `code`, `ui`, `security`, `fix`, `final`).
 
-- **Eligible:** an entry whose agent did not write what it reviews. A task's change has parts by different agents
-  (the implementer's code, each tester's tests): list the authors in the brief; each reviewer reviews only the parts
-  its agent did not write, and every part needs at least one eligible reviewer. None eligible: stop and ask the user.
+- **Eligible:** an entry that is not a possible author of what it reviews: another agent, or the same agent on another
+  model. An entry with no model (the CLI default) may be any model of its agent, so it is not independent of that
+  agent; neither are you of your own design on your model. A task's change has parts by different entries (the
+  implementer's code, each tester's tests): list the authors in the brief; each reviewer reviews only the parts it is
+  eligible for (`--of`), and every part needs at least one eligible reviewer. None eligible: stop and ask the user.
 - **Which and how many:** `code` for every task, by as many eligible entries as `review_routing` gives for the
   task's risk (a number, or `all`), taken in the order they are listed; every part still needs one eligible reviewer,
   so take more when the parts have different authors. A risk you raise during the run (a finding, a change touching
@@ -272,8 +278,11 @@ Read `references/handoff-protocol.md` and `references/adapters.md` before the fi
 1. `python3 scripts/factory_config.py resolve ROLE [N]` prints
    `agent=A model=M subagent=B transport=T timeout=S engine=E provider=P base_url=U wire_api=W`.
    `subagent=true`: follow *Running a subagent* instead of steps 3–4; steps 2 and 5 still apply.
-2. Register the call for its task (`factory_state.py RUN call TASK TNN impl|test|fix|review`; design and spec reviews
-   belong to no task). Write a self-contained brief `briefs/TNN-TYPE-ROLE-AGENT.md`: task, context (paths, not
+2. Register the call for its task: `factory_state.py RUN call TASK TNN impl|test|fix|review --by A[:MODEL]`, the
+   entry's agent and short model name (none for the CLI default), and for a review `--of code|tests` when it covers
+   one part only (*Reviews*). The script refuses an entry that is not one of that role in `factory.yml` and a test or
+   review by a possible author. Design and spec reviews
+   belong to no task. Write a self-contained brief `briefs/TNN-TYPE-ROLE-AGENT.md`: task, context (paths, not
    contents), scope, constraints, expected output, and the role's file from `references/roles/`, appended with a shell
    command. Never include secrets.
 3. Run `TRANSPORT=T MODEL=M WORKDIR=$PWD scripts/run-agent.sh A read|write BRIEF RESULT S`, in the background for
@@ -307,8 +316,8 @@ clean environment and secret checks, and not in a Herdr pane.
    `bash -c '. scripts/lib/secrets.sh; secret_lines RESULT'` must exit 1; on 0 or 2, do not read it, delete it and
    tell the user that the result was discarded.
 5. The primary tree's status must be unchanged. If it changed, stop and tell the user; do not undo it yourself.
-6. Continue as for a peer's result. A subagent is your agent: independence counts it as that agent, so its code or
-   design needs a reviewer of another agent, and a subagent reviewer is not independent of a same-agent author.
+6. Continue as for a peer's result. A subagent counts as the entry it names (agent and model), like a CLI process:
+   independent of an author on another model, not of one on its own model.
 
 ## Stop and ask the user
 A declined idea; work outside the approved scope; a library not on the approved list; a failed peer with no

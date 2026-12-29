@@ -31,6 +31,20 @@ def git(cwd, *args):
     return res.stdout.strip()
 
 
+# The run's entries: the --by of every call must be one of its role.
+STATE_CONFIG = """profile: simple
+agents:
+  claude: {sandbox_enforced: true, models: [opus-5.6, sonnet-5.5, haiku-5.5]}
+  codex: {sandbox_enforced: true, models: []}
+roles:
+  lead: {agent: claude, model: opus-5.6}
+  implementer: [{agent: claude, model: sonnet-5.5}, {agent: claude, model: opus-5.6}]
+  reviewer: [{agent: claude, model: opus-5.6}, {agent: codex}, {agent: claude, model: haiku-5.5},
+             {agent: claude, model: sonnet-5.5}]
+  tester: [{agent: codex}, {agent: claude, model: opus-5.6}, {agent: claude, model: sonnet-5.5}, {agent: claude}]
+"""
+
+
 class Gate(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -121,6 +135,37 @@ class Gate(unittest.TestCase):
         self.assertIn("nothing verified, so the gate fails", self.report())
 
 
+    def test_check_changing_tracked_files_fails_and_is_restored(self):
+        self.write_config("checks: ['echo fixed > app.txt']\n")
+        self.commit("app.txt", "v2\n")
+        self.assertEqual(self.gate().returncode, 1)
+        text = self.report()
+        self.assertIn("Tracked files changed by the checks: app.txt (restored to the commit)", text)
+        with open(os.path.join(self.root, "app.txt")) as f:
+            self.assertEqual(f.read(), "v2\n")
+        self.assertEqual(git(self.root, "status", "--porcelain"), "")
+
+    def test_check_creating_unignored_files_fails(self):
+        self.write_config("checks: ['mkdir -p coverage && echo x > coverage/out.txt']\n")
+        self.assertEqual(self.gate().returncode, 1)
+        self.assertIn("coverage/out.txt", self.report())
+        self.assertTrue(os.path.exists(os.path.join(self.root, "coverage", "out.txt")))  # never deleted
+
+    def test_warnings_of_passing_checks_are_shown(self):
+        self.write_config("checks: ['echo \"src/a.ts: warning: unused variable\"; echo done']\n")
+        self.commit("app.txt", "v2\n")
+        self.assertEqual(self.gate().returncode, 0)
+        text = self.report()
+        self.assertIn("Warnings in passing checks: check 1", text)
+        self.assertIn("unused variable", text)
+
+    def test_baseline_has_no_protected_range(self):
+        self.write_config("checks: ['true']\nprotected_paths: ['package.json']\n")
+        res = sh(self.root, sys.executable, GATE, self.root, "HEAD", self.out, "--config", self.config)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("not checked: FROM is the commit itself (a baseline)", self.report())
+
+
 class State(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -135,16 +180,22 @@ class State(unittest.TestCase):
         self.base = git(self.repo, "rev-parse", "HEAD")
         self.config = os.path.join(root, "factory.yml")
         with open(self.config, "w") as f:
-            f.write(CONFIG + "checks: ['test ! -f broken.txt']\nprotected_paths: ['ci.yml']\n")
+            f.write(STATE_CONFIG + "checks: ['test ! -f broken.txt']\nprotected_paths: ['ci.yml']\n")
         self.run_dir = os.path.join(root, "run")
         os.makedirs(os.path.join(self.run_dir, "results"))
-        self.ok("init", "--base", self.base, "--fix-rounds", "1")
+        self.ok("init", "--base", self.base, "--fix-rounds", "1", "--config", self.config)
         self.ok("add", "01", "--title", "Export", "--risk", "low")
 
     def tearDown(self):
         self.tmp.cleanup()
 
+    # who makes each kind of call unless a test says otherwise: code by claude sonnet, tests by codex, reviews by
+    # claude opus (another model of the same agent is independent)
+    BY = {"impl": "claude:sonnet-5.5", "fix": "claude:sonnet-5.5", "test": "codex", "review": "claude:opus-5.6"}
+
     def state(self, *args):
+        if args[0] == "call" and "--by" not in args:
+            args = args + ("--by", self.BY[args[3]])
         return sh(self.run_dir, sys.executable, STATE, self.run_dir, *args)
 
     def ok(self, *args):
@@ -284,6 +335,38 @@ class State(unittest.TestCase):
         self.assertIn("&lt;script&gt;", page)
         self.ok("resume")
         self.refused("resume", text="not waiting")
+
+    def test_review_and_test_calls_must_be_independent(self):
+        self.ok("call", "01", "T01", "impl")  # claude:sonnet-5.5
+        self.refused("call", "01", "T02", "test", "--by", "claude:sonnet-5.5", text="may be the author")
+        self.refused("call", "01", "T02", "test", "--by", "claude", text="may be the author")  # CLI default
+        self.refused("call", "01", "T02", "test", "--by", "codex", "--of", "code", text="review calls only")
+        self.refused("call", "01", "T02", "test", "--by", "", text="--by AGENT")
+        self.ok("call", "01", "T02", "test", "--by", "claude:opus-5.6")
+        self.ok("call", "01", "T03", "test", "--by", "codex")
+        self.to_gated_and_applied("T01")
+        self.refused("call", "01", "T04", "review", "--by", "codex", text="codex (CLI default)")  # wrote tests
+        self.ok("call", "01", "T04", "review", "--by", "codex", "--of", "code")
+        self.refused("call", "01", "T05", "review", "--by", "claude:opus-5.6", text="claude:opus-5.6")  # tests T02
+        self.ok("call", "01", "T05", "review", "--by", "claude:haiku-5.5")
+
+    def test_by_must_be_a_configured_entry_of_the_role(self):
+        self.ok("call", "01", "T01", "impl")  # claude:sonnet-5.5
+        self.refused("call", "01", "T02", "test", "--by", "claude:haiku-5.5", text="not a roles.tester entry")
+        self.refused("call", "01", "T02", "test", "--by", "openrouter:qwen/qwen3", text="not a roles.tester entry")
+        self.refused("call", "01", "T02", "impl", "--by", "codex", text="not a roles.implementer entry")
+
+    def test_code_author_may_not_have_written_the_tests(self):
+        self.ok("call", "01", "T01", "test", "--by", "claude:opus-5.6")  # tests before the code
+        self.refused("call", "01", "T02", "impl", "--by", "claude:opus-5.6", text="tests this code")
+        self.ok("call", "01", "T02", "impl", "--by", "claude:sonnet-5.5")
+
+    def to_gated_and_applied(self, call):
+        self.result(call)
+        self.decide(f"REVIEWED {call}: accepted — fine")
+        self.ok("accept", "01", call, "--commit", self.commit(), "--from", self.base)
+        self.ok(*self.gate())
+        self.ok("apply", "01")
 
     def test_drop_and_bad_usage(self):
         self.refused("drop", "01", text="--reason")

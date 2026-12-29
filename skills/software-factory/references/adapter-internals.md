@@ -39,7 +39,7 @@ workspace, and passes the peer only `PATH`, `HOME`, `TMPDIR`, locale, `TERM`, `W
   `dontAsk`) and runs `Bash` only in Claude's sandbox (`failIfUnavailable`, no unsandboxed retry, no excluded
   commands, no network). The sandbox hides the home credential paths and the primary tree, lets commands read only
   the worktree and the repository's `.git`, and denies secret files already in the worktree by absolute path.
-  `--restricted` ignores user and project settings files. A `claude` peer is the same agent as a `claude` lead.
+  `--restricted` ignores user and project settings files.
 - **Antigravity:** `agy` has no per-run read-only flag, so the adapter fails closed. Before the call,
   `~/.gemini/antigravity-cli/settings.json` must deny `command(*)`, `write_file(*)`, `mcp(*)` and the `read_file(…)`
   rules printed by `python3 -I scripts/lib/secret_paths.py agy-deny`; the adapter never edits that file. After the

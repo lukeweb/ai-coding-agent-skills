@@ -31,9 +31,12 @@ idea check (you decide) → spec (you approve) → design + design review
 | **Tester** | tests from outside, before and after the code: general, regression, security, performance, e2e; optional in `simple` | writing peer |
 | **Reviewer** | independent, read-only review: design, spec, code, UI, security, fixes, the whole change | read-only peer |
 
-Independence is judged by agent, not model: code written by `claude` is reviewed and tested by another agent (for
-example `codex`), and tests written by `codex` are reviewed by another agent (for example `claude`). The config check
-refuses a setup that cannot meet this.
+Nobody reviews or tests their own work. A reviewer or tester is independent when it is another agent, or the same
+agent on another model: code written by `claude` `sonnet-5.6` can be reviewed by `codex` or by `claude` `opus-5.6`, not
+by another `claude` `sonnet-5.6` process. An entry without a model uses the CLI's default, which may be any model of
+that agent, so it is not independent of that agent. The config check refuses a setup that cannot meet this, and the
+run's state script refuses a review or test call by a possible author. Different agents catch more than different
+models of one agent: mix them where you can.
 
 Every peer runs through the skill's runner, as a background process or in a visible Herdr pane. The runner gives it a
 clean environment, denies it secret files (`.env`, keys, credentials, `factory.secrets.yml`), refuses briefs and
@@ -52,24 +55,32 @@ to set up but has none of these protections.
 ## Setup
 
 1. **Install the skill.** Make the folder `skills/software-factory/` available to your agent as a skill, for example
-   for Claude Code in a project:
+   for Claude Code in a project, as a copy (fixed until you copy again) or a link (follows whatever the clone has
+   checked out: keep that clone on the branch or tag you want):
 
    ```sh
    mkdir -p .claude/skills
-   ln -s /path/to/ai-coding-agent-skills/skills/software-factory .claude/skills/software-factory
+   cp -R /path/to/ai-coding-agent-skills/skills/software-factory .claude/skills/       # a copy, or
+   ln -s /path/to/ai-coding-agent-skills/skills/software-factory .claude/skills/software-factory   # a link
    ```
 
-   Other agents: use their own skill or instruction-loading mechanism with `SKILL.md`.
+   A link holds an absolute path to your machine, so do not commit it: keep it out of Git locally with
+   `echo ".claude/skills/software-factory" >> .git/info/exclude` (the lead reports untracked files at the start of a
+   run). To share the skill with your team, commit a copy instead. Other agents: use their own skill or
+   instruction-loading mechanism with `SKILL.md`.
 
 2. **Ignore the run folder.** Runs, briefs, results and worktrees live in `.agent-workflow/` in your project:
 
    ```sh
-   echo ".agent-workflow/" >> .gitignore
+   git check-ignore -q .agent-workflow || echo ".agent-workflow/" >> .gitignore
    ```
 
    Task worktrees are full checkouts under `.agent-workflow/worktrees/`. A test runner, linter or type checker that
-   does not read `.gitignore` will scan them too when run in your project: exclude `.agent-workflow/` in its config
-   (for example `testPathIgnorePatterns` in Jest, `norecursedirs` in pytest, `exclude` in `tsconfig.json`).
+   does not read `.gitignore` scans them too when you run it in your project folder (the gate itself runs inside a
+   worktree, which has no nested worktrees, so its results are not affected). Exclude `.agent-workflow/` in its
+   config: `ignores: [".agent-workflow/**"]` in an ESLint flat config (`eslint.config.js`, which does not read
+   `.gitignore`), `testPathIgnorePatterns` in Jest, `norecursedirs` in pytest, `exclude` in `tsconfig.json`. A
+   folder that already holds runs from the multi-agent skills is fine: each run has its own dated folder.
 
 3. **Create the config.** Copy the example and edit it (see *Example configurations* below):
 
@@ -78,10 +89,18 @@ to set up but has none of these protections.
    cp /path/to/software-factory/assets/factory.example.yml .agent-workflow/factory.yml
    ```
 
-   At least set `roles`, the `models` your plans include, `checks` (your test, lint and build commands: the gate runs
-   them, so review them; with none, every gate fails) and `protected_paths` (the files that define those checks, such
-   as `package.json`, the `Makefile`, CI workflows and test config, so no task can weaken them). If you skip this
-   step, the lead proposes a config on the first run and saves it only after you confirm.
+   At least set `roles`, the `models` your plans include, `checks` and `protected_paths`. If you skip this step, the
+   lead proposes a config on the first run and saves it only after you confirm.
+
+   - `checks` are the commands the gate runs in a fresh worktree of each task's commit, so review them (with none,
+     every gate fails). A worktree starts as a bare checkout: no installed dependencies and none of your gitignored
+     local files (such as `.env`, which is never copied there). Start with the install command (`npm ci`,
+     `yarn install --frozen-lockfile`, `pip install -r requirements.txt`) and make the checks work without local
+     files. A check must be non-interactive and must not change tracked files (no `--fix`, no snapshot or lockfile
+     updates); build output and caches are fine when Git ignores them. The gate fails a check that changes tracked
+     files or leaves files Git does not ignore.
+   - `protected_paths` are the files that define those checks (`package.json`, lockfiles, the `Makefile`, CI
+     workflows, test and lint config), so no task can weaken them unless its approved scope names them.
 
 4. **Agent-specific steps** (only for the agents you use). `sandbox_enforced: true` is your statement that the
    agent's controls work on this machine; the factory cannot prove it, so check first:
@@ -103,14 +122,22 @@ to set up but has none of these protections.
    The adapters set their permissions themselves; nothing in your user config is changed, except the Antigravity
    settings you edit yourself.
 
-5. **Check the config**, from the project root:
+5. **Check the config, the agents and the checks**, from the project root:
 
    ```sh
    python3 /path/to/software-factory/scripts/factory_config.py validate
+   python3 /path/to/software-factory/scripts/check_agents.py
+   git worktree add --detach .agent-workflow/worktrees/baseline HEAD
+   python3 /path/to/software-factory/scripts/gate.py .agent-workflow/worktrees/baseline HEAD /tmp/baseline.md
+   git worktree remove --force .agent-workflow/worktrees/baseline
    ```
 
-   It prints each role with its agent, model and how it runs (`cli`, `subagent`), or the errors to fix. It never
-   prints a key.
+   `validate` prints each role with its agent, model and how it runs (`cli`, `subagent`), or the errors to fix; it
+   never prints a key, and does not check logins or sandboxes. `check_agents.py` does: it makes one small real call
+   per peer entry (a read, or for a writing role a write in a temporary worktree plus an attempt to write outside it,
+   which must fail) and prints PASS or FAIL per call (`--only AGENT` to check one). The gate runs your `checks` where
+   tasks will run them; its report says which failed and why. The lead runs the same baseline at the start of every
+   run.
 
 ## Example configurations
 
@@ -124,15 +151,16 @@ profile: simple
 agents:
   claude:
     sandbox_enforced: true
-    models: [opus-5.6, sonnet-5.5]
+    models: [opus-5.6, sonnet-5.6]
   codex:
     sandbox_enforced: true
     models: []
 roles:
   lead: { agent: claude, model: opus-5.6 }
-  implementer: { agent: claude, model: sonnet-5.5 }
+  implementer: { agent: claude, model: sonnet-5.6 }
   reviewer: { agent: codex }
 checks:
+  - npm ci --prefer-offline
   - npm test
 ```
 
@@ -145,7 +173,7 @@ profile: simple
 agents:
   claude:
     sandbox_enforced: true
-    models: [opus-5.6, sonnet-5.5, haiku-5.5]
+    models: [opus-5.6, sonnet-5.6, haiku-5.5]
     model_strengths:
       opus-5.6: [hard tasks, security-sensitive code]
       haiku-5.5: [simple tasks, docs, boilerplate]
@@ -160,15 +188,37 @@ roles:
     - { agent: codex }
   reviewer:
     - { agent: codex }
-    - { agent: claude, model: sonnet-5.5 }
+    - { agent: claude, model: sonnet-5.6 }
   tester:
     - { agent: codex }
-    - { agent: claude, model: sonnet-5.5 }
-checks: [npm test, npm run lint]
+    - { agent: claude, model: sonnet-5.6 }
+checks: [npm ci --prefer-offline, npm test, npm run lint]
 ```
 
 The lead gives simple tasks to Haiku (as its own subagent: quick, but without the runner's sandbox), hard ones to
-Opus, and some to Codex. Each task is tested and reviewed by the agent that did not write it.
+Opus, and some to Codex. Each task is tested and reviewed by entries independent of its author: Codex for Claude's
+code; Claude Sonnet for Codex's code and tests.
+
+### Claude only: models review each other
+
+```yaml
+profile: simple
+agents:
+  claude:
+    sandbox_enforced: true
+    models: [opus-5.6, sonnet-5.6]
+roles:
+  lead: { agent: claude, model: opus-5.6 }
+  implementer: { agent: claude, model: sonnet-5.6 }
+  reviewer:
+    - { agent: claude, model: opus-5.6 }   # reviews Sonnet's code
+    - { agent: claude, model: sonnet-5.6 } # reviews the lead's design and Opus's tests
+  tester: { agent: claude, model: opus-5.6 }
+checks: [npm ci --prefer-offline, npm test]
+```
+
+Every entry is a separate Claude process. Sonnet writes the code, Opus tests and reviews it, and Sonnet reviews what
+Opus wrote (the lead's design and the tests). Independent by the rule, but one vendor: a second agent catches more.
 
 ### Advanced: separate architect, split testers and reviewers, Herdr panes
 
@@ -178,7 +228,7 @@ transport: herdr
 agents:
   claude:
     sandbox_enforced: true
-    models: [opus-5.6, sonnet-5.5]
+    models: [opus-5.6, sonnet-5.6]
   codex:
     sandbox_enforced: true
     models: []
@@ -192,11 +242,11 @@ roles:
       - { agent: codex }
   implementer:
     - { agent: claude, model: opus-5.6 }
-    - { agent: claude, model: sonnet-5.5 }
+    - { agent: claude, model: sonnet-5.6 }
   reviewer:
     code:
       - { agent: codex }
-      - { agent: claude, model: sonnet-5.5 }
+      - { agent: claude, model: sonnet-5.6 }
     ux: { agent: codex }
     security: { agent: codex }
   tester:
@@ -229,7 +279,7 @@ profile: simple
 agents:
   claude:
     sandbox_enforced: true
-    models: [opus-5.6, sonnet-5.5]
+    models: [opus-5.6, sonnet-5.6]
   openrouter-coder: # Codex CLI with OpenRouter: can read and write files
     type: external
     engine: codex
@@ -248,7 +298,7 @@ roles:
   lead: { agent: claude, model: opus-5.6 }
   implementer: { agent: openrouter-coder, model: qwen/qwen3-coder }
   reviewer:
-    - { agent: claude, model: sonnet-5.5 }
+    - { agent: claude, model: sonnet-5.6 }
     - { agent: openrouter-reviewer, model: google/gemini-2.5-pro }
 ```
 
@@ -283,11 +333,11 @@ In your project, start the lead agent (inside a Herdr pane for `transport: herdr
 - "Use the software factory to add CSV export to the reports page."
 - "Run a software factory analysis of this project."
 
-The lead validates the config, records which files you have uncommitted (and asks what to do with them), runs the
-gate once as a baseline, and then works through the stages. It stops and asks you at each gate, when work would leave
-the approved scope, when it needs a new library, when a peer fails without a replacement, after a task's fix-round
-limit (continue with your guidance, accept it as it is, or drop it), before committing a change listed in
-`always_ask`, and when the base branch moved during the run.
+The lead validates the config, records which files you have uncommitted (and asks what to do with them), runs the gate
+once as a baseline in a fresh worktree of the base, and then works through the stages. It stops and asks you at each
+gate, when work would leave the approved scope, when it needs a new library, when a peer fails without a replacement,
+after a task's fix-round limit (continue with your guidance, accept it as it is, or drop it), before committing a
+change listed in `always_ask`, and when the base branch moved during the run.
 
 Everything a run does is recorded in its folder:
 
@@ -317,7 +367,10 @@ run.
 
 | Problem | Cause and fix |
 | --- | --- |
-| `validate` reports "no independent reviewer" or "no independent … tester" | add a reviewer or tester of another agent than the one it would check |
+| `validate` reports "no independent reviewer" or "no independent … tester" | add a reviewer or tester of another agent, or of the same agent on another named model, than the entry it would check |
+| `check_agents.py` reports FAIL | the line says why: not logged in, a missing sandbox tool, or a write outside the worktree that succeeded (then do not use that agent as a writing peer) |
+| the baseline gate fails but the checks pass in your project folder | a check needs something a fresh worktree lacks: installed dependencies (add the install command first) or a gitignored local file such as `.env` (make the check work without it) |
+| the gate reports "tracked files changed by the checks" or files it does not ignore | a check rewrites files (`--fix`, snapshot or lockfile updates) or writes output Git does not ignore: change the check or `.gitignore` |
 | a `claude` writing peer refuses to start | Claude's sandbox is missing: on Linux install `bubblewrap` and `socat` |
 | `transport: herdr` fails | the lead is not running inside a Herdr pane, or the `herdr` CLI is missing |
 | the Antigravity adapter refuses to run | the deny rules in `~/.gemini/antigravity-cli/settings.json` are missing (setup step 4) |
@@ -338,6 +391,7 @@ run.
 | [`assets/factory.secrets.example.yml`](assets/factory.secrets.example.yml) | the template for API keys |
 | `scripts/factory_config.py` | `validate` and `resolve ROLE [N]` |
 | `scripts/gate.py` | runs the checks on one commit and fails on protected paths |
-| `scripts/factory_state.py` | the run's task stages; refuses skipped steps; `status --html` |
+| `scripts/factory_state.py` | the run's task stages; refuses skipped steps and a review or test by a possible author; `status --html` |
+| `scripts/check_agents.py` | one real call per peer entry: login, result format, write boundary |
 | `scripts/run-agent.sh`, `scripts/adapters/`, `scripts/lib/` | the runner, the agent adapters and the secret checks |
 | `scripts/test_*.py` | tests: `python3 -m unittest discover -s scripts -p 'test_*.py'` |

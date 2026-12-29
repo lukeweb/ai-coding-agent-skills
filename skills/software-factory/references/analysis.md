@@ -17,7 +17,7 @@ delivers specs of the current behaviour and a report of findings.
    of capabilities (task `analysis-architect`), not the same brief; with one architect and a large map, send one brief
    per group of capabilities. Save each peer's specs yourself where the spec format keeps them, and its report items
    in `analysis-report.md`.
-4. **Review.** Each spec goes to one `reviewer.spec` entry whose agent did not write that spec (task
+4. **Review.** Each spec goes to one `reviewer.spec` entry independent of the one that wrote that spec (task
    `spec-review-reviewer`, `references/roles/reviewer.md` appended), which checks each claim against the code: true,
    false or unsupported, with `path:line`, and important behaviour missing. Decide on each finding as usual. Analysis
    runs change no code, so no tester runs; test gaps go into the report (`T` items).

@@ -32,11 +32,11 @@ agents:
     # Write needs bubblewrap and socat on Linux; without them it refuses to start.
     # Set false if these calls do not work on this machine.
     sandbox_enforced: true
-    models: [opus-5.6, sonnet-5.5, haiku-5.5]
+    models: [opus-5.6, sonnet-5.6, haiku-5.5]
     strengths: [design, implementation, debugging, review]
     model_strengths:
       opus-5.6: [hard tasks, architecture, security-sensitive code, debugging]
-      sonnet-5.5: [normal features, refactoring, tests, review]
+      sonnet-5.6: [normal features, refactoring, tests, review]
       haiku-5.5: [simple tasks, boilerplate, docs, small fixes]
   codex:
     # Runs with a permission profile: read = workspace read-only; write = only
@@ -111,15 +111,16 @@ roles:
   # with engine: codex.
   implementer:
     - { agent: claude, model: opus-5.6 } # separate claude process: hard tasks
-    - { agent: claude, model: sonnet-5.5 } # or add subagent: true
+    - { agent: claude, model: sonnet-5.6 } # or add subagent: true
 
-  # Required. One entry or a list. Each task is reviewed by every entry whose
-  # agent did not write it, so here claude's tasks get codex only (a codex
-  # implementer's tasks would get claude); the lead merges duplicate findings. Each extra reviewer agent
-  # adds one review call per task.
+  # Required. One entry or a list. A reviewer must be independent of what it
+  # reviews: another agent, or the same agent on another model (claude
+  # sonnet-5.6 may review claude opus-5.6 code, not its own). An empty model
+  # is the CLI default and may be any model of that agent. review_routing
+  # sets how many independent entries review a task; the lead merges findings.
   reviewer:
     - { agent: codex } # empty model = CLI default; reviews claude's code
-    - { agent: claude, model: sonnet-5.5 } # reviews codex's tests
+    - { agent: claude, model: sonnet-5.6 } # codex's tests, claude opus-5.6 code
   # ...or split by type; each type is one entry or a list. code is required;
   # ui (and ux, if given) runs when ui_paths match, security when
   # security_paths match:
@@ -132,14 +133,15 @@ roles:
   #   security: { agent: codex }
 
   # Optional in simple, required in advanced. Tests each task from outside,
-  # before and after the code; never the same agent as the task's implementer.
+  # before and after the code; independent of the task's implementer (another
+  # agent or another model).
   # One entry or a list does every test type:
   # tester:
   #   - { agent: codex }
   # ...or split by type; general is required and takes every type without
   # its own entries; security runs on security_paths, e2e on ui_paths:
   tester:
-    general: { agent: codex } # another agent than the implementers (claude)
+    general: { agent: codex } # independent of both claude implementers
   #   regression:  { agent: codex }
   #   security:    { agent: codex }
   #   performance: { agent: codex }
@@ -161,8 +163,9 @@ limits:
 spec: auto # auto: the project's format, else OpenSpec if installed, else ask | openspec | builtin | project
 spec_dir: docs/specs # where built-in template specs are stored
 
-checks: [] # the gate (scripts/gate.py) runs these in order in a worktree; non-interactive,
-#  never rewriting files (no --fix), for example:
+checks: [] # the gate (scripts/gate.py) runs these in order in a fresh worktree:
+#  no installed dependencies and no gitignored local files (.env), so install
+#  first; non-interactive; never changing tracked files (no --fix), for example:
 #  - npm ci --prefer-offline
 #  - npm run lint
 #  - npm test -- --run

@@ -27,7 +27,8 @@ skill is self-contained; other skills are used only when installed (see *Skills*
 ## Start
 
 1. Read `references/roles/lead.md`: you are the lead, and it holds your steps.
-2. Validate the configuration (`python3 scripts/factory_config.py validate`).
+2. Validate the configuration (`python3 scripts/factory_config.py validate`); `scripts/check_agents.py` checks that
+   each peer entry really works (setup, `README.md`).
 3. Before the first peer call, read `references/handoff-protocol.md` and `references/adapters.md`.
 
 ## Configuration
@@ -60,12 +61,15 @@ Agents exchange work only through self-contained brief and result files, via `sc
 ## Rules
 
 - Only the lead talks to the user and decides.
-- No agent reviews its own work, judged by agent: a `claude` peer is the same agent as a `claude` lead. If no
+- No entry reviews or tests its own work. Independent means another agent, or the same agent on another named model
+  (a `claude` `opus-5.6` reviewer for `claude` `sonnet-5.6` code); a subagent counts as the entry it names, and the
+  CLI default model as possibly any model of its agent. `factory_state.py call --by` refuses a possible author. If no
   independent reviewer is available, stop and ask the user.
 - A required role without an agent stops the run; never substitute silently.
 - The lead runs tests, lint and build through the gate (`scripts/gate.py`): the configured `checks` on one commit
-  (none configured fails), failing on changes to `protected_paths`; only real exit codes count. No tester or reviewer sees a commit that failed
-  the gate. Task stages are recorded only through `scripts/factory_state.py`, which refuses a skipped step.
+  (none configured fails), failing on changes to `protected_paths`; only real exit codes count. No tester or reviewer
+  sees a commit that failed the gate. Task stages are recorded only through `scripts/factory_state.py`, which refuses
+  a skipped step.
 - The user approves the idea, the spec and the final change, unless the user turned that gate off in `gates`
   (`roles/lead.md`, *Gates*). A spec changed after approval needs the user's approval again, and changes listed in
   `always_ask` (payments, auth, migrations, dependencies, CI and deploy config, product decisions) always do.

@@ -2,11 +2,15 @@
 
 import copy
 import os
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import factory_config as fc  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 BASE = {
     "profile": "simple",
@@ -202,7 +206,7 @@ class Invalid(unittest.TestCase):
         self.assertEqual(cfg.resolve("reviewer.ux", 1)[0], "antigravity")
         self.assertEqual(cfg.resolve("reviewer.ui", 1)[0], "codex")
         self.assertError(config(roles__reviewer={"code": {"agent": "codex"}, "ux": {"agent": "claude",
-                                                                                    "model": "opus-5.6"}}),
+                                                                                    "model": "sonnet-5.5"}}),
                          "no independent ux reviewer")
 
     def test_model_not_in_agent_list(self):
@@ -294,9 +298,9 @@ class Invalid(unittest.TestCase):
         cfg = config(roles__tester={"general": {"agent": "codex"},
                                     "security": [{"agent": "codex"}, {"agent": "antigravity", "model": "hydrogen-high"}]})
         self.assertError(cfg, "cannot write as a peer")  # antigravity is read-only
-        cfg = config(roles__tester={"general": {"agent": "codex"}, "e2e": {"agent": "claude", "model": "opus-5.6"},
+        cfg = config(roles__tester={"general": {"agent": "codex"}, "e2e": {"agent": "claude", "model": "sonnet-5.5"},
                                     "regression": {"agent": "codex", "subagent": False}})
-        self.assertError(cfg, "no independent e2e tester for implementer claude")
+        self.assertError(cfg, "no independent e2e tester for implementer claude sonnet-5.5")
         cfg = config(roles__tester={"general": {"agent": "codex"}, "regression": {"agent": "codex"}},
                      roles__reviewer=[{"agent": "codex"}, {"agent": "antigravity", "model": "hydrogen-high"}])
         self.assertEqual(cfg.errors, [], cfg.errors)
@@ -330,9 +334,10 @@ class Invalid(unittest.TestCase):
 
     def test_tester_independent_per_type(self):
         # the implementer is claude (BASE): a type whose only tester is claude is not independent
-        self.assertError(config(roles__tester={"agent": "claude", "model": "opus-5.6"}),
-                         "no independent general tester for implementer claude")
-        cfg = config(roles__tester={"general": {"agent": "codex"}, "security": {"agent": "claude", "model": "opus-5.6"}})
+        self.assertError(config(roles__tester={"agent": "claude", "model": "sonnet-5.5"}),
+                         "no independent general tester for implementer claude sonnet-5.5")
+        cfg = config(roles__tester={"general": {"agent": "codex"}, "security": {"agent": "claude",
+                                                                               "model": "sonnet-5.5"}})
         self.assertError(cfg, "no independent security tester for implementer claude")
         self.assertFalse(any("general tester" in e for e in cfg.errors))
 
@@ -345,6 +350,38 @@ class Invalid(unittest.TestCase):
         self.assertEqual(config().resolve("reviewer", 1)[4], 900)
         self.assertEqual(config(limits={"peer_timeout_seconds": 300}).resolve("reviewer", 1)[4], 300)
         self.assertError(config(limits={"peer_timeout_seconds": 0}), "from 1 to 86400")
+
+    def test_same_agent_on_another_model_is_independent(self):
+        # implementer claude sonnet-5.5 (BASE): claude opus-5.6 may review and test it, also as a subagent
+        cfg = config(roles__reviewer=[{"agent": "claude", "model": "opus-5.6"}],
+                     roles__tester={"agent": "claude", "model": "opus-5.6", "subagent": True},
+                     roles__architect={"agent": "claude", "model": "sonnet-5.5"})
+        self.assertError(cfg, "no independent reviewer for tests written by tester claude opus-5.6")
+        cfg = config(roles__reviewer=[{"agent": "claude", "model": "opus-5.6"},
+                                      {"agent": "claude", "model": "sonnet-5.5"}],
+                     roles__tester={"agent": "claude", "model": "opus-5.6", "subagent": True},
+                     roles__architect={"agent": "claude", "model": "sonnet-5.5"})
+        self.assertEqual(cfg.errors, [], cfg.errors)
+
+    def test_same_agent_same_model_is_not_independent(self):
+        self.assertError(config(roles__reviewer={"agent": "claude", "model": "sonnet-5.5", "subagent": True}),
+                         "no independent code reviewer for implementer claude sonnet-5.5")
+        # the lead designs (no architect): a reviewer on the lead's model is not independent of the design
+        self.assertError(config(roles__reviewer=[{"agent": "claude", "model": "opus-5.6"}],
+                                roles__implementer={"agent": "codex"}),
+                         "no independent design reviewer for claude opus-5.6")
+
+    def test_cli_default_model_may_be_the_same(self):
+        # an unnamed model may be the CLI default of the named one: not independent of the same agent
+        self.assertError(config(roles__implementer=[{"agent": "codex"}],
+                                roles__reviewer=[{"agent": "codex"}, {"agent": "claude", "model": "sonnet-5.5"}],
+                                roles__tester={"agent": "codex"}),
+                         "no independent general tester for implementer codex (CLI default)")
+        from factory_config import same_author
+        self.assertTrue(same_author(("claude", None), ("claude", "opus-5.6")))
+        self.assertTrue(same_author(("claude", "opus-5.6"), ("claude", "opus-5.6")))
+        self.assertFalse(same_author(("claude", "sonnet-5.5"), ("claude", "opus-5.6")))
+        self.assertFalse(same_author(("codex", None), ("claude", None)))
 
     def test_split_ui_reviewer_must_be_independent(self):
         cfg = config(roles__reviewer={"code": {"agent": "codex"}, "ui": {"agent": "claude"}})
@@ -365,6 +402,27 @@ class Invalid(unittest.TestCase):
 
     def test_bad_transport(self):
         self.assertError(config(transport="panes"), "transport must be one of")
+
+
+class CheckAgents(unittest.TestCase):
+    def test_entries_by_mode_skip_lead_and_subagents(self):
+        import check_agents
+        cfg = config(roles__implementer=[{"agent": "claude", "model": "sonnet-5.5"},
+                                         {"agent": "claude", "model": "opus-5.6", "subagent": True}],
+                     roles__reviewer=[{"agent": "codex"}, {"agent": "claude", "model": "sonnet-5.5"}],
+                     roles__tester={"agent": "codex"})
+        self.assertEqual(cfg.errors, [], cfg.errors)
+        self.assertEqual(check_agents.entries(cfg, None),
+                         {("claude", "sonnet-5.5"): {"read", "write"}, ("codex", None): {"read", "write"}})
+        self.assertEqual(check_agents.entries(cfg, "codex"), {("codex", None): {"read", "write"}})
+
+    def test_refuses_without_ignored_run_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            res = subprocess.run([sys.executable, os.path.join(HERE, "check_agents.py")], cwd=tmp,
+                                 capture_output=True, text=True)
+            self.assertEqual(res.returncode, 2)
+            self.assertIn("not ignored", res.stderr)
 
 
 if __name__ == "__main__":

@@ -2,9 +2,10 @@
 """The run's task state: the only writer of RUN/state.json. It refuses moves that skip a step of the flow.
 
 Usage (RUN is the run folder, .agent-workflow/runs/RUN_ID):
-  factory_state.py RUN init --base SHA [--kind feature|analysis] [--fix-rounds N]
+  factory_state.py RUN init --base SHA [--kind feature|analysis] [--fix-rounds N] [--config CONFIG]
   factory_state.py RUN add TASK --title TEXT --risk low|medium|high
-  factory_state.py RUN call TASK TNN KIND           KIND: impl, test, fix, review (one per peer call of the task)
+  factory_state.py RUN call TASK TNN KIND --by AGENT[:MODEL] [--of code|tests|all]
+                                                    KIND: impl, test, fix, review (one per peer call of the task)
   factory_state.py RUN accept TASK TNN --commit SHA --from SHA
   factory_state.py RUN reject TASK TNN
   factory_state.py RUN gate TASK WORKTREE [--allow GLOB] [--config CONFIG]
@@ -27,9 +28,15 @@ TASK is a task id (`01`, `02`…); TNN a call id from the handoff protocol. Stag
 a test call's accepted commit is recorded without moving the stage (tests written before the code). `gate` runs
 gate.py on WORKTREE, which must be at the task's commit, from the task's FROM commit; a gate file is never taken from
 outside. `reviewed` needs a `# Result: COMPLETE` for every registered review and test call, or the line
-`INCOMPLETE TNN: accepted — reason` in decisions.md for one that is not. `fix` is an `accept` of a fix call, from `reviewed` or `gate-failed`, and
-counts one round; past `--fix-rounds` it is refused until `feedback` records the user's answer. Exit 0 on success,
+`INCOMPLETE TNN: accepted — reason` in decisions.md for one that is not. `fix` is an `accept` of a fix call, from
+`reviewed` or `gate-failed`, and counts one round; past `--fix-rounds` it is refused until `feedback` records the user's answer. Exit 0 on success,
 1 when the move is refused (the message says why), 2 on bad usage.
+
+Independence: `--by` names the entry making the call, which must be an entry of that role in the config `init`
+recorded (default .agent-workflow/factory.yml, read again at each call) (its model empty for the CLI default). A test call, and a review
+of the code (`--of code`, or `all`: the default), is refused when its entry may be the same author as an impl or fix
+call of the task; a review of the tests (`--of tests`, or `all`) and an impl or fix call when it may be the same
+author as a test call. The same agent on another named model is independent (factory_config.same_author).
 """
 
 import html
@@ -38,6 +45,10 @@ import os
 import re
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import factory_config  # noqa: E402
+from factory_config import same_author  # noqa: E402
 import tempfile
 import time
 
@@ -137,6 +148,27 @@ def log(t, event):
     t["history"].append(f"{now()} {event}")
 
 
+def load_config(path):
+    try:
+        cfg = factory_config.load(path)
+    except SystemExit as e:
+        need(False, f"cannot read the config {path}: {e}")
+    need(not cfg.errors, f"the config {path} has errors; run factory_config.py validate")
+    return cfg
+
+
+ROLE_OF = {"impl": "implementer", "fix": "implementer", "test": "tester", "review": "reviewer"}
+
+
+def configured(state, kind, by):
+    """Refuse a --by that is not an entry of the call's role in the run's config."""
+    need(state.get("config"), "this run was initialised without a config; init a new run")
+    cfg = load_config(state["config"])
+    role = ROLE_OF[kind]
+    pool = {e for key, items in cfg.entries.items() if key.split(".")[0] == role for e in items}
+    need(by in pool, f"{show(by)} is not a roles.{role} entry in {state['config']}")
+
+
 def cmd_init(run, opts):
     need(not os.path.exists(run.path), "state.json exists already")
     need(SHA.fullmatch(opts.get("base", "")), "init needs --base SHA")
@@ -145,8 +177,10 @@ def cmd_init(run, opts):
     rounds = opts.get("fix-rounds", "2")
     need(rounds.isdigit(), "--fix-rounds is a number")
     rounds = int(rounds)
+    config = os.path.abspath(opts.get("config", os.path.join(".agent-workflow", "factory.yml")))
+    load_config(config)
     run.save({"base": opts["base"], "kind": kind, "fix_rounds": rounds, "created": now(), "waiting": None,
-              "tasks": {}})
+              "config": config, "tasks": {}})
     return f"run initialised (base {opts['base'][:12]}, fix_rounds {rounds})"
 
 
@@ -162,10 +196,43 @@ def cmd_add(run, state, task, opts):
     return f"task {task} added ({opts['risk']} risk)"
 
 
-def cmd_call(run, state, task, call, kind):
+BY = re.compile(r"([a-z0-9][a-z0-9-]*)(?::([A-Za-z0-9][A-Za-z0-9._/-]*))?")
+
+
+def show(by):
+    return by[0] + (f":{by[1]}" if by[1] else " (CLI default)")
+
+
+def check_independent(t, kind, by, part):
+    """Refuse a test or review call whose entry may have written what it checks, and code by a test's author."""
+    calls, authors = t["calls"], t.setdefault("by", {})
+    code = [tuple(authors[c]) for c, k in calls.items() if k in ("impl", "fix") and c in authors]
+    tests = [tuple(authors[c]) for c, k in calls.items() if k == "test" and c in authors]
+    if kind in ("impl", "fix"):
+        checked = tests  # tests written before the code: their author may not write the code
+    elif kind == "test":
+        checked = code
+    else:
+        checked = (code if part in ("code", "all") else []) + (tests if part in ("tests", "all") else [])
+    same = sorted({show(a) for a in checked if same_author(a, by)})
+    need(not same, f"{show(by)} may be the author of what " + ("tests this code" if kind in ("impl", "fix")
+                                                              else "it would check")
+         + f" ({', '.join(same)}): choose an entry of another agent or another model" + (", or review only the other part (--of)"
+                                                        if kind == "review" else ""))
+
+
+def cmd_call(run, state, task, call, kind, opts):
     t = task_of(state, task)
     need(CALL.fullmatch(call), "a call id is T plus two or more digits")
     need(kind in KINDS, f"kind is one of {', '.join(KINDS)}")
+    m = BY.fullmatch(opts.get("by", ""))
+    need(m, "call needs --by AGENT[:MODEL], the entry making the call")
+    by = (m.group(1), m.group(2))
+    part = opts.get("of", "all")
+    need(part in ("code", "tests", "all"), "--of is code, tests or all")
+    need(part == "all" or kind == "review", "--of applies to review calls only")
+    configured(state, kind, by)
+    check_independent(t, kind, by, part)
     need(all(call not in other["calls"] for other in state["tasks"].values()), f"call {call} is registered already")
     need(t["stage"] not in ("done", "dropped"), f"task {task} is {t['stage']}")
     if kind == "impl":
@@ -182,7 +249,8 @@ def cmd_call(run, state, task, call, kind):
         need(t["rounds"] < state["fix_rounds"] + t["budget"],
              f"task {task} used its {state['fix_rounds'] + t['budget']} fix rounds: ask the user, then `feedback`")
     t["calls"][call] = kind
-    log(t, f"call {call} {kind}")
+    t.setdefault("by", {})[call] = list(by)
+    log(t, f"call {call} {kind} by {show(by)}" + (f" of {part}" if kind == "review" else ""))
     return f"task {task}: call {call} ({kind}) registered, stage {t['stage']}"
 
 
@@ -416,7 +484,7 @@ def main(argv):
         else:
             handlers = {
                 "add": lambda: cmd_add(run, state, pos[0], opts),
-                "call": lambda: cmd_call(run, state, *pos),
+                "call": lambda: cmd_call(run, state, *pos, opts),
                 "accept": lambda: cmd_accept(run, state, pos[0], pos[1], opts),
                 "reject": lambda: cmd_reject(run, state, *pos),
                 "gate": lambda: cmd_gate(run, state, pos[0], pos[1], opts),

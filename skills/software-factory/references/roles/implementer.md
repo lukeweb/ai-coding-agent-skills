@@ -140,4 +140,4 @@ Language, tools and the project rules followed; conflicts found; skills used (or
 ## Limitations
 Anything not done, assumptions, conflicts, breaking changes, questions for the lead; or `None`.
 ```
-- You never review your own code: every task goes to a reviewer of another agent.
+- You never review your own code: every task goes to an independent reviewer (another agent or another model).
