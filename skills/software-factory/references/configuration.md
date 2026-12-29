@@ -48,12 +48,12 @@ architect is used). Every other entry is a separate agent on its own model, even
 | `true` | the lead's own subagent on the entry's model, started by the lead's tool with only the brief; it has the lead's permissions and none of the runner's protections (`roles/lead.md`, *Running a subagent*). Needs the lead's agent |
 
 The same agent may appear several times with different models; the lead chooses an implementer entry per task by its
-size, risk and strengths (`roles/lead.md`, *Assigning tasks*).
+size, risk and strengths (`build.md`, *Assigning tasks*).
 
 | Role | Required | Entries | Several entries mean |
 | --- | --- | --- | --- |
 | `lead` | yes | exactly one | – |
-| `architect` | no: without it the lead is the architect | see *Architect* | choices: the lead uses the first entry; several drafting at once only when the user asks |
+| `architect` | no: without it the lead is the architect | see *Architect* | choices: one per change, the first by default, a cheaper one for a small change; several drafting only when the user asks |
 | `implementer` | yes | one or a list | choices: each task goes to one entry the lead picks; a second entry is not a second call |
 | `reviewer` | yes | one, a list, or split by type | each task is reviewed by as many entries as `review_routing` gives (one by default), each a separate call; `design`: one design review per round; the lead prefers entries of another agent or model than the author; the lead merges findings (`roles/lead.md`, *Reviews*) |
 | `tester` | `advanced` only; optional in `simple` | one, a list, or split by type | see *Tester* |
@@ -70,8 +70,10 @@ architect:
     - { agent: claude, model: opus-5.6 }
 ```
 
-`separate_agent` defaults to `true`, `auto_above_tasks` to 4. With several entries the lead uses the first; it may
-suggest drafts by more of them at the `idea` gate, and runs them only when the user agrees. A plain entry or list
+`separate_agent` defaults to `true`, `auto_above_tasks` to 4. With several entries the lead gives a change to one: the
+first by default, or a cheaper listed entry for a small, well-understood change (size S, rated at the idea check), so
+list the one you prefer first. It may suggest drafts by more of them at the `idea` gate, and runs them only when the
+user agrees. A plain entry or list
 (`architect: { agent: codex }`) means `separate_agent: true` with those agents; no `roles.architect` means the lead. The
 old keys `architect_mode` and `limits.architect_min_tasks` are errors that name their new place.
 
@@ -94,7 +96,7 @@ part.
 ### Tester
 
 `roles.tester` tests each task from outside, before and after the code (`roles/tester.md`). Test types: `general`,
-`regression`, `security`, `performance`, `e2e`; the lead chooses the types per task (`roles/lead.md`, *Testing*).
+`regression`, `security`, `performance`, `e2e`; the lead chooses the types per task (`build.md`, *Testing*).
 
 ```yaml
 tester: { agent: codex }        # one entry or a list: these agents do every type

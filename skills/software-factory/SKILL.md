@@ -7,9 +7,10 @@ description: >
   role but the lead can have several agents. The lead never implements, reviews or writes tests: those roles are
   separate agents, run as CLI processes or as the lead's subagents.
   Peers run in the background or in visible Herdr panes, through the skill's own runner. The user approves the idea,
-  the spec and the final change. Also analyses an existing project: writes missing specs of its current behaviour and
-  a report of bugs, security and performance problems, missing features and proposals. Use when the user asks for the
-  software factory, for a feature to be built spec-first through review, or for such an analysis. Not for small
+  the spec and the final change. Can also stop at a reviewed spec and design (a proposal, no code), or analyse an
+  existing project: missing specs of its current behaviour and a report of bugs, security and performance problems,
+  missing features and proposals. Use when the user asks for the software factory, for a feature to be built
+  spec-first through review, for such a proposal, or for such an analysis. Not for small
   fixes, single questions or plain code review.
 ---
 
@@ -42,7 +43,7 @@ agent may open. `scripts/factory_config.py validate` checks the config; `resolve
 | Role | Does | Access | Simple | Advanced | Several entries | File |
 | --- | --- | --- | --- | --- | --- | --- |
 | **Lead** | Judges the idea, talks to the user, owns spec, tasks and decisions, integrates, delivers; designs when no architect is used; never implements, reviews or writes tests | write | required | required | no | `roles/lead.md` |
-| **Architect** | Writes the spec (what) and the design (how) from the lead's brief; in an analysis run, specs of the current code and a findings report. The lead itself unless `roles.architect.separate_agent` asks for a separate agent | read | optional | optional | choices: the first is used; more only on request | `roles/architect.md` |
+| **Architect** | Writes the spec (what) and the design (how) from the lead's brief; in an analysis run, specs of the current code and a findings report. The lead itself unless `roles.architect.separate_agent` asks for a separate agent | read | optional | optional | choices: one per change, the first by default, a cheaper one for a small change; drafts by more only on request | `roles/architect.md` |
 | **Implementer** | Code and its unit tests, following the project's standards | write | required | required | one per task, by size, risk and strengths | `roles/implementer.md` |
 | **Reviewer** | Independent read-only review: design, spec, code, UI, security, fixes, the final change; can be split into code, design, UI, UX and security | read | required | required | `review_routing` per task, one by default | `roles/reviewer.md` |
 | **Tester** | Tests from outside, before and after the code: general, regression, security, performance, e2e | write | optional | required | one: every type; split: one type each | `roles/tester.md` |
@@ -68,9 +69,10 @@ Agents exchange work only through self-contained brief and result files, via `sc
   named model (no model: possibly the same).
   Prefer another agent or model where one is configured. If no reviewer is available, stop and ask the user.
 - A required role without an agent stops the run; never substitute silently.
-- One instance by default: one architect, one implementer per task, one code reviewer per task, and one peer call at a
-  time (`limits.parallel_tasks`). More only when the user asks; the lead may suggest it. Every gate message gives the
-  call plan for the next phase. Each brief starts with the run's shared `context.md` (`roles/lead.md`).
+- One instance by default: one architect per change (a cheaper entry for a small one), one implementer per task, one
+  code reviewer per task, and one peer call at a time (`limits.parallel_tasks`). More only when the user asks; the
+  lead may suggest it. Every gate message gives the call plan for the next phase and the usage so far (`claude` calls
+  report tokens and cost: `factory_state.py RUN usage`). Each brief starts with the run's shared `context.md`.
 - The lead runs tests, lint and build through the gate (`scripts/gate.py`): the configured `checks` on one commit
   (none configured fails), failing on changes to `protected_paths`; only real exit codes count. No tester or reviewer
   sees a commit that failed the gate. Task stages are recorded only through `scripts/factory_state.py`, which refuses
@@ -95,6 +97,9 @@ before the code (testers, if configured) → build → gate → tests after the 
 task's risk asks for) → fix (at most `limits.fix_rounds`, then the user decides) → base check, gate and final review →
 final approval (**user**) → deliver (a commit, or a pull request with `delivery: pr`).
 
+Spec run (a proposal, no code): intake → idea check (**user decides**) → spec and design with review rounds (one
+call reviews both) → spec approved (**user**) → final approval (**user**) → commit the specs.
+
 Analysis run: intake → capability map (**user chooses**) → specs of current behaviour and findings report → spec
 review → specs approved (**user**) → deliver the specs. No code changes.
 
@@ -105,6 +110,8 @@ The lead stops and asks the user in the cases listed in `references/roles/lead.m
 - `references/handoff-protocol.md`, `references/adapters.md`: read before the first peer call.
 - `references/configuration.md`: only when setting up or changing `factory.yml`.
 - `references/libraries.md`: only when a task needs a new third-party library.
+- `references/build.md`: the lead's build phase of a feature run (tasks, results, tests, code reviews, delivery),
+  read once the spec is approved.
 - `references/analysis.md`: only for an analysis run, or a feature in an area without a spec.
 - `references/adapter-internals.md`: for maintainers, not needed during a run.
 - `assets/spec-template.md`: the built-in spec format.

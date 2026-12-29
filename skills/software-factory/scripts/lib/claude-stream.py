@@ -1,7 +1,10 @@
 """Render Claude Code stream-json as a readable live log and save the final answer.
 
 Usage: claude -p --output-format stream-json --verbose ... | python3 -I claude-stream.py RESULT
+       claude -p --output-format json ... | python3 -I claude-stream.py RESULT   (one final object, no live log)
 Exits non-zero when the stream has no successful final result; RESULT is then not written.
+The call's token usage and cost, as Claude Code reports them, go to RESULT without .md plus .usage.json (numbers
+and model ids only), also when the call failed.
 """
 
 import json
@@ -42,6 +45,31 @@ def show(event):
                 print(f"  {mark} {short(tool_result_text(block.get('content')), 120)}")
 
 
+USAGE_KEYS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+
+
+def save_usage(result_path, final):
+    """Write the numbers of the final event; never any text from the call."""
+    usage = final.get("usage") if isinstance(final.get("usage"), dict) else {}
+    record = {key: int(usage.get(key) or 0) for key in USAGE_KEYS}
+    creation = usage.get("cache_creation") if isinstance(usage.get("cache_creation"), dict) else {}
+    for key in ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"):
+        record[key] = int(creation.get(key) or 0)
+    cost = final.get("total_cost_usd")
+    record["cost_usd"] = round(float(cost), 6) if isinstance(cost, (int, float)) else None
+    models = final.get("modelUsage")
+    record["models"] = sorted(m for m in models if isinstance(m, str)) if isinstance(models, dict) else []
+    record["seconds"] = round((final.get("duration_ms") or 0) / 1000)
+    record["turns"] = final.get("num_turns") if isinstance(final.get("num_turns"), int) else None
+    base = result_path[:-3] if result_path.endswith(".md") else result_path
+    try:
+        with open(base + ".usage.json", "w", encoding="utf-8") as out:
+            json.dump(record, out)
+            out.write("\n")
+    except OSError as e:
+        print(f"[warning] usage not saved: {e}", file=sys.stderr)
+
+
 def main():
     if len(sys.argv) != 2:
         print("usage: claude-stream.py RESULT", file=sys.stderr)
@@ -68,6 +96,7 @@ def main():
     if final is None:
         print("[error] stream ended without a result", file=sys.stderr)
         return 1
+    save_usage(sys.argv[1], final)
     if final.get("is_error") or final.get("subtype") != "success":
         print(f"[error] claude finished with {final.get('subtype')}: {short(final.get('result', ''))}",
               file=sys.stderr)

@@ -25,12 +25,13 @@ delivers specs of the current behaviour and a report of findings.
    usual. Analysis runs change no code, so no tester runs; test gaps go into the report (`T` items).
 5. **Approve.** Show the user the specs and the report. The user approves the specs (gate `spec`) and picks which
    report items, if any, should become feature runs later. Mark approved specs as describing the current behaviour.
-6. **Deliver.** Commit the approved specs (gate `final`, `scripts/check-staged.sh`, explicit paths). The report stays
+6. **Deliver.** Commit the approved specs (gate `final`, `scripts/check-staged.sh`, explicit paths; push only after
+   separate approval). The report stays
    in the run folder; commit it (for example to `docs/analysis/`) only if the user asks.
 
-This flow replaces lead steps 4–7 (questions, spec and design, tasks, results); steps 1, 3 and the rules of step 8
-still apply. Ask open questions in one batch at step 5. An analysis run never changes code, even to fix a bug it
-finds.
+This flow replaces lead steps 4–6 (questions, spec and design, build); steps 1 and 3 still apply, and no baseline gate
+runs: an analysis run builds nothing. Ask open questions in one batch at step 5. An analysis run never changes code,
+even to fix a bug it finds.
 
 ## Report
 

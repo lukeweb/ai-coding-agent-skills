@@ -375,5 +375,70 @@ class State(unittest.TestCase):
         self.refused("add", "1", "--title", "a", "--risk", "low", text="two or more digits")
 
 
+    def test_usage_sums_the_calls_per_agent_and_model(self):
+        self.assertIn("no usage recorded", self.ok("usage"))
+        records = {"T01-review-reviewer-claude": (["claude-opus-5-6"], 0.5), "T02-review-reviewer-claude":
+                   (["claude-opus-5-6"], 0.25), "T03-impl-implementer-claude": (["claude-sonnet-5-5"], None)}
+        for name, (models, cost) in records.items():
+            with open(os.path.join(self.run_dir, "results", name + ".usage.json"), "w") as f:
+                json.dump({"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 100,
+                           "cache_read_input_tokens": 1000, "cost_usd": cost, "models": models}, f)
+        out = self.ok("usage")
+        self.assertIn("claude claude-opus-5-6: 2 calls, input 20, output 10, cache write 200, cache read 2000, $0.75",
+                      out)
+        self.assertIn("claude claude-sonnet-5-5: 1 calls", out)
+        self.assertIn("(1 without a cost)", out)
+        self.assertIn("total $0.75", out)
+        self.assertIn("usage: 3 calls with a report, $0.75", self.ok("status"))
+
+    def test_spec_and_analysis_runs_have_no_tasks(self):
+        for kind in ("spec", "analysis"):
+            run_dir = os.path.join(self.tmp.name, kind)
+            os.makedirs(run_dir)
+            res = sh(run_dir, sys.executable, STATE, run_dir, "init", "--base", self.base, "--kind", kind,
+                     "--config", self.config)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            res = sh(run_dir, sys.executable, STATE, run_dir, "add", "01", "--title", "x", "--risk", "low")
+            self.assertEqual(res.returncode, 1)
+            self.assertIn(f"a {kind} run writes specs only", res.stderr)
+        res = sh(self.run_dir, sys.executable, STATE, os.path.join(self.tmp.name, "other"), "init", "--base",
+                 self.base, "--kind", "plan", "--config", self.config)
+        self.assertIn("--kind is feature, spec or analysis", res.stderr)
+
+
+class ClaudeStream(unittest.TestCase):
+    def run_filter(self, events):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = os.path.join(tmp, "T01-review-reviewer-claude.md")
+            res = subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "lib", "claude-stream.py"), result],
+                                 input="\n".join(json.dumps(e) for e in events), capture_output=True, text=True)
+            usage = os.path.join(tmp, "T01-review-reviewer-claude.usage.json")
+            text = open(result).read() if os.path.exists(result) else None
+            return res, text, json.load(open(usage)) if os.path.exists(usage) else None
+
+    FINAL = {"type": "result", "subtype": "success", "is_error": False, "result": "# Result: COMPLETE\n",
+             "duration_ms": 4200, "num_turns": 3, "total_cost_usd": 0.1234567,
+             "usage": {"input_tokens": 7, "output_tokens": 50, "cache_creation_input_tokens": 900,
+                       "cache_read_input_tokens": 3000,
+                       "cache_creation": {"ephemeral_5m_input_tokens": 900, "ephemeral_1h_input_tokens": 0}},
+             "modelUsage": {"claude-haiku-5-5": {"costUSD": 0.12}}}
+
+    def test_saves_the_answer_and_the_usage_numbers(self):
+        res, text, usage = self.run_filter([{"type": "system", "subtype": "init"}, self.FINAL])
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(text, "# Result: COMPLETE\n")
+        self.assertEqual(usage, {"input_tokens": 7, "output_tokens": 50, "cache_creation_input_tokens": 900,
+                                 "cache_read_input_tokens": 3000, "ephemeral_5m_input_tokens": 900,
+                                 "ephemeral_1h_input_tokens": 0, "cost_usd": 0.123457,
+                                 "models": ["claude-haiku-5-5"], "seconds": 4, "turns": 3})
+
+    def test_a_failed_call_keeps_its_usage_but_no_answer(self):
+        res, text, usage = self.run_filter([dict(self.FINAL, subtype="error_max_turns", is_error=True)])
+        self.assertEqual(res.returncode, 1)
+        self.assertIsNone(text)
+        self.assertEqual(usage["output_tokens"], 50)
+        self.assertNotIn("result", usage)
+
+
 if __name__ == "__main__":
     unittest.main()

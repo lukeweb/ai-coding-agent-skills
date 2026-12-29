@@ -52,7 +52,7 @@ Rank by fit first, then security and licence, then maintenance, then weight. Wri
   approval.
 - **The implementer's worktree:** the lead creates the worktree from the base commit, runs the same install command
   inside it before the call, so the implementer has the library without network, and commits it in the worktree's
-  seed commit (`roles/lead.md`, *Worktrees for dependent tasks*). The brief lists the manifest and lockfile as
+  seed commit (`build.md`, *Worktrees for dependent tasks*). The brief lists the manifest and lockfile as
   installed by the lead; the implementer must not edit them, so the task's diff against the seed does not touch them.
 - **The implementer chooses** within the approved list: it uses the installed default, or, if another approved entry
   fits the task clearly better, reports that (`BLOCKED`, with the reason). The lead then installs that entry and

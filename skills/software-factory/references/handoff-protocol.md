@@ -93,4 +93,6 @@ A brief and its result have the same basename `TNN-TASK_TYPE-ROLE-AGENT.md`, in 
 `results/`. `TNN` is `T` plus two or more digits, unique in the run, so every call (each review, each fix) gets a new
 one. Other parts use lowercase letters, digits and hyphens; `AGENT` is the configured name, not the CLI. The result
 must not be a symlink. Reject missing, renamed, duplicate or malformed results and results from another agent; a
-non-zero exit is never a success.
+non-zero exit is never a success. A `claude` call also leaves `TNN-TASK_TYPE-ROLE-AGENT.usage.json` next to its
+result: the tokens and cost the CLI reported (numbers and model ids only), also for a failed call;
+`factory_state.py RUN usage` sums them.

@@ -30,7 +30,9 @@ counts as the lead (`configuration.md`, *Validation*). Claude write mode uses `-
 settings ignored), `--permission-mode dontAsk` and the settings from `scripts/lib/secret_paths.py claude-settings
 write WORKDIR`: its shell commands cannot read the primary tree, only the worktree and the repository's `.git`.
 Both Claude adapters set `FORCE_PROMPT_CACHING_5M=1`: a peer lives minutes, so the 5-minute prompt cache (1.25× the
-input price to write) replaces the default 1-hour one (2×).
+input price to write) replaces the default 1-hour one (2×). They read Claude's JSON output through
+`scripts/lib/claude-stream.py`, which saves the answer as the result and the call's token usage and cost as
+`RESULT.usage.json`; the runner prints them after the call. Codex does not report usage in the mode its adapters use.
 
 A subagent (`subagent: true`) does not go through the runner or an adapter: the lead's tool starts it, with the
 lead's permissions (`roles/lead.md`, *Running a subagent*).

@@ -97,9 +97,10 @@ roles:
     #        an analysis run, chooses more capabilities) than auto_above_tasks
     separate_agent: false
     auto_above_tasks: 4
-    # Several entries are choices: the lead uses the first one; drafts by more
-    # (or, in an analysis run, capabilities split among them) only when you
-    # ask. sonnet-5.6 is a cheaper option for small changes. A claude architect is
+    # Several entries are choices: one per change, the first by default, a
+    # cheaper one (e.g. sonnet-5.6) for a small change; drafts by more (or, in
+    # an analysis run, capabilities split among them) only when you ask. A
+    # claude architect is
     # a read-only CLI peer (needs claude sandbox_enforced: true), or add
     # subagent: true to run it as the lead's subagent.
     agents:

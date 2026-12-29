@@ -23,6 +23,9 @@ idea check (you decide) → spec (you approve) → design + design review (up to
   → final approval (you) → commit or pull request (push only with your separate approval)
 ```
 
+A spec run stops after the reviewed spec and design (one review call covers both): a proposal you approve and commit,
+with no code, tasks or gates. An analysis run writes specs of what the code does today and a report of findings.
+
 | Role | What it does | Runs as |
 | --- | --- | --- |
 | **Lead** | talks to you, judges the idea, owns the spec, tasks and decisions, checks and integrates results | the agent you start the skill in |
@@ -348,15 +351,21 @@ the top of every brief. To spend less of your Claude plan, make `codex` the firs
 `reviewer.design` when split), and consider `sonnet-5.6` as the architect for small changes. A long lead session costs
 more on every step: when the lead suggests it at a gate, start a new session and say "resume run RUN".
 
+Every `claude` call saves the tokens and cost its CLI reports next to its result; the runner prints them after the
+call, the lead shows the total at each gate, and `factory_state.py RUN usage` lists them per agent and model. The
+figures are at API prices, an estimate of what a call takes from a plan's limit. Codex calls report no usage.
+
 ## Starting a run
 
 In your project, start the lead agent (inside a Herdr pane for `transport: herdr`) and ask, for example:
 
 - "Use the software factory to add CSV export to the reports page."
+- "Use the software factory to write a spec proposal for CSV export, without code."
 - "Run a software factory analysis of this project."
 
-The lead validates the config, records which files you have uncommitted (and asks what to do with them), runs the gate
-once as a baseline in a fresh worktree of the base, and then works through the stages. It stops and asks you at each
+The lead validates the config, records which files you have uncommitted (and asks what to do with them), and works
+through the stages; before the first task of a feature run it runs the gate once as a baseline in a fresh worktree of
+the base. It stops and asks you at each
 gate, when work would leave the approved scope, when it needs a new library, when a peer fails without a replacement,
 after a task's fix-round limit (continue with your guidance, accept it as it is, or drop it), before committing a
 change listed in `always_ask`, and when the base branch moved during the run.
@@ -371,7 +380,8 @@ Everything a run does is recorded in its folder:
 ├── decisions.md    every accepted and rejected result and finding, with reasons
 ├── gates/          baseline.md, 01-r0.md, 01-r1.md, final.md: checks and protected files per commit
 ├── briefs/         T01-impl-implementer-claude.md, T02-review-reviewer-codex.md, ...
-├── results/        the same names: each peer's answer
+├── results/        the same names: each peer's answer, and T01-….usage.json for claude calls
+├── context.md      what every brief starts with: purpose, structure, key files, decisions
 └── feedback-01-1.md  your answer after a task's fix-round limit
 ```
 
@@ -389,6 +399,7 @@ run.
 
 | Problem | Cause and fix |
 | --- | --- |
+| `validate` warns that `limits.parallel_tasks` is above 1 in the simple profile | a value copied from an older example file: set it to 1 (only `advanced` runs calls at once) |
 | `validate` reports "no independent design reviewer" | the lead's or the architect's design needs a reviewer of another agent, or of the same agent on another named model: add one to `roles.reviewer.design` (or `roles.reviewer.code`, or the unsplit `roles.reviewer`) |
 | `check_agents.py` reports FAIL | the line says why: not logged in, a missing sandbox tool, or a write outside the worktree that succeeded (then do not use that agent as a writing peer) |
 | the baseline gate fails but the checks pass in your project folder | a check needs something a fresh worktree lacks: installed dependencies (add the install command first) or a gitignored local file such as `.env` (make the check work without it) |
@@ -407,13 +418,14 @@ run.
 | --- | --- |
 | [`SKILL.md`](SKILL.md) | the agent's entry point |
 | [`references/roles/`](references/roles/) | one file per role: its rules and instructions |
+| [`references/build.md`](references/build.md) | the lead's build phase of a feature run: tasks, results, tests, code reviews, delivery |
 | [`references/configuration.md`](references/configuration.md) | every config key and the validation rules |
 | [`references/adapters.md`](references/adapters.md), [`references/adapter-internals.md`](references/adapter-internals.md) | how peers run and what each can access |
 | [`assets/factory.example.yml`](assets/factory.example.yml) | the commented example config |
 | [`assets/factory.secrets.example.yml`](assets/factory.secrets.example.yml) | the template for API keys |
 | `scripts/factory_config.py` | `validate` and `resolve ROLE [N]` |
 | `scripts/gate.py` | runs the checks on one commit and fails on protected paths |
-| `scripts/factory_state.py` | the run's task stages and who made each call; refuses skipped steps; `status --html` |
+| `scripts/factory_state.py` | the run's task stages and who made each call; refuses skipped steps; `status --html`; `usage` |
 | `scripts/check_agents.py` | one real call per peer entry: login, result format, write boundary |
 | `scripts/run-agent.sh`, `scripts/adapters/`, `scripts/lib/` | the runner, the agent adapters and the secret checks |
 | `scripts/test_*.py` | tests: `python3 -m unittest discover -s scripts -p 'test_*.py'` |

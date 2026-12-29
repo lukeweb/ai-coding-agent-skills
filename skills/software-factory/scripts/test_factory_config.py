@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 
+import yaml
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import factory_config as fc  # noqa: E402
 
@@ -388,6 +390,24 @@ class Invalid(unittest.TestCase):
     def test_top_level_design_reviewer_moved(self):
         self.assertError(config(roles__design_reviewer={"agent": "codex"}),
                          "roles.design_reviewer moved to roles.reviewer.design")
+
+    def test_parallel_calls_above_one_warn_in_the_simple_profile(self):
+        cfg = config(limits={"parallel_tasks": 3})
+        self.assertEqual(cfg.errors, [])
+        self.assertTrue(any("limits.parallel_tasks is 3, but the simple profile" in w for w in cfg.warnings),
+                        cfg.warnings)
+        self.assertFalse(any("parallel_tasks" in w for w in config(limits={"parallel_tasks": 1}).warnings))
+
+    def test_validate_prints_the_limits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "factory.yml")
+            with open(path, "w") as f:
+                yaml.safe_dump(dict(BASE, limits={"parallel_tasks": 2, "design_rounds": 2}), f)
+            res = subprocess.run([sys.executable, os.path.join(HERE, "factory_config.py"), "validate", path],
+                                 capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("limits: parallel_tasks=2, design_rounds=2, fix_rounds=2", res.stdout)
+        self.assertIn("warning: limits.parallel_tasks is 2", res.stderr)
 
     def test_limits_must_be_at_least_one(self):
         self.assertError(config(limits={"design_rounds": 0}), "limits.design_rounds must be at least 1")

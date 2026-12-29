@@ -148,6 +148,9 @@ class Config:
         for name in ("parallel_tasks", "design_rounds"):
             if self.limits[name] < 1:
                 self.err(f"limits.{name} must be at least 1")
+        if self.limits["parallel_tasks"] > 1 and self.profile != "advanced":
+            self.warnings.append(f"limits.parallel_tasks is {self.limits['parallel_tasks']}, but the {self.profile} "
+                                 "profile runs one peer call at a time; set it to 1")
         for key in ("checks", "ui_paths", "security_paths", "protected_paths", "always_ask"):
             value = d.get(key, [])
             if value is not None and not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
@@ -601,6 +604,8 @@ def main(argv):
         print("  review_routing: " + ", ".join(f"{k}={v}" for k, v in cfg.routing.items())
               + f"; delivery={cfg.delivery}; checks={len(cfg.checks)}; protected_paths={len(cfg.protected_paths)}"
               + f"; always_ask={len(cfg.always_ask)}")
+        print(f"  limits: parallel_tasks={cfg.limits['parallel_tasks']}, design_rounds={cfg.limits['design_rounds']}, "
+              f"fix_rounds={cfg.limits['fix_rounds']}")
         for key, entries in cfg.entries.items():
             for i, ((agent, model), sub) in enumerate(zip(entries, cfg.subagent.get(key, [False])), 1):
                 kind = "lead" if key == "lead" else "subagent" if sub else "cli"

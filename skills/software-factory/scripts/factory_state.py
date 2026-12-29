@@ -2,7 +2,8 @@
 """The run's task state: the only writer of RUN/state.json. It refuses moves that skip a step of the flow.
 
 Usage (RUN is the run folder, .agent-workflow/runs/RUN_ID):
-  factory_state.py RUN init --base SHA [--kind feature|analysis] [--fix-rounds N] [--config CONFIG]
+  factory_state.py RUN init --base SHA [--kind feature|spec|analysis] [--fix-rounds N] [--config CONFIG]
+                                                    spec and analysis runs write specs only: no tasks
   factory_state.py RUN add TASK --title TEXT --risk low|medium|high
   factory_state.py RUN call TASK TNN KIND --by AGENT[:MODEL]
                                                     KIND: impl, test, fix, review (one per peer call of the task)
@@ -17,6 +18,8 @@ Usage (RUN is the run folder, .agent-workflow/runs/RUN_ID):
   factory_state.py RUN drop TASK --reason TEXT
   factory_state.py RUN wait --for TEXT | RUN resume
   factory_state.py RUN status [--html FILE]         every task, its stage and the next step; FILE: a read-only page
+  factory_state.py RUN usage                        tokens and cost of the run's calls, per agent and model, from the
+                                                    RESULT.usage.json files the adapters write (claude only)
 
 TASK is a task id (`01`, `02`…); TNN a call id from the handoff protocol. Stages of a task:
 
@@ -171,7 +174,7 @@ def cmd_init(run, opts):
     need(not os.path.exists(run.path), "state.json exists already")
     need(SHA.fullmatch(opts.get("base", "")), "init needs --base SHA")
     kind = opts.get("kind", "feature")
-    need(kind in ("feature", "analysis"), "--kind is feature or analysis")
+    need(kind in ("feature", "spec", "analysis"), "--kind is feature, spec or analysis")
     rounds = opts.get("fix-rounds", "2")
     need(rounds.isdigit(), "--fix-rounds is a number")
     rounds = int(rounds)
@@ -183,6 +186,7 @@ def cmd_init(run, opts):
 
 
 def cmd_add(run, state, task, opts):
+    need(state["kind"] == "feature", f"a {state['kind']} run writes specs only and has no tasks")
     need(TASK.fullmatch(task), "a task id is two or more digits")
     need(task not in state["tasks"], f"task {task} exists already")
     need(opts.get("risk") in ("low", "medium", "high"), "--risk is low, medium or high")
@@ -375,9 +379,60 @@ def cmd_status(run, state, opts):
         lines.append(f"WAITING for the user: {state['waiting']['for']} (since {state['waiting']['since']})")
     for task, t, rounds, nxt in status_rows(state):
         lines.append(f"{task} {t['stage']:<11} risk={t['risk']:<6} rounds={rounds:<5} {t['title']} -> {nxt}")
+    totals = usage_rows(run)
+    if totals:
+        calls = sum(r["calls"] for r in totals.values())
+        lines.append(f"usage: {calls} calls with a report, ${sum(r['cost_usd'] for r in totals.values()):.2f} "
+                     "(details: usage)")
     if opts.get("html"):
         write_html(run, state, opts["html"])
         lines.append(f"page written: {os.path.abspath(opts['html'])}")
+    return "\n".join(lines)
+
+
+USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+
+
+def usage_rows(run):
+    """Sum RUN/results/*.usage.json per agent (from the file name) and model (from the file)."""
+    folder = os.path.join(run.folder, "results")
+    totals = {}
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        path = os.path.join(folder, name)
+        if not name.endswith(".usage.json") or os.path.islink(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                u = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(u, dict):
+            continue
+        agent = name[: -len(".usage.json")].rsplit("-", 1)[-1]
+        models = u.get("models") if isinstance(u.get("models"), list) else []
+        key = (agent, ",".join(str(m) for m in models) or "?")
+        row = totals.setdefault(key, {"calls": 0, "cost_usd": 0.0, "unpriced": 0, **{k: 0 for k in USAGE_FIELDS}})
+        row["calls"] += 1
+        for k in USAGE_FIELDS:
+            row[k] += int(u.get(k) or 0) if isinstance(u.get(k), (int, float)) else 0
+        if isinstance(u.get("cost_usd"), (int, float)):
+            row["cost_usd"] += u["cost_usd"]
+        else:
+            row["unpriced"] += 1
+    return totals
+
+
+def cmd_usage(run):
+    totals = usage_rows(run)
+    if not totals:
+        return "no usage recorded (only claude calls report it)"
+    lines, cost = [], 0.0
+    for (agent, model), r in sorted(totals.items()):
+        cost += r["cost_usd"]
+        lines.append(f"{agent} {model}: {r['calls']} calls, input {r['input_tokens']}, output {r['output_tokens']}, "
+                     f"cache write {r['cache_creation_input_tokens']}, cache read {r['cache_read_input_tokens']}, "
+                     f"${r['cost_usd']:.2f}" + (f" ({r['unpriced']} without a cost)" if r["unpriced"] else ""))
+    lines.append(f"total ${cost:.2f} as reported by the CLI (API prices; a plan's limit may weigh tokens otherwise)")
     return "\n".join(lines)
 
 
@@ -438,13 +493,16 @@ def main(argv):
         print(f"factory_state: {e}", file=sys.stderr)
         return 2
     arity = {"init": 0, "add": 1, "call": 3, "accept": 2, "reject": 2, "gate": 2, "apply": 1, "reviewed": 1,
-             "done": 1, "feedback": 2, "drop": 1, "wait": 0, "resume": 0, "status": 0}
+             "done": 1, "feedback": 2, "drop": 1, "wait": 0, "resume": 0, "status": 0, "usage": 0}
     if cmd not in arity or len(pos) != arity[cmd]:
         print(__doc__.strip(), file=sys.stderr)
         return 2
     try:
         if cmd == "init":
             print(cmd_init(run, opts))
+            return 0
+        if cmd == "usage":
+            print(cmd_usage(run))
             return 0
         state = run.load()
         if cmd == "status":

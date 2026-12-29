@@ -44,11 +44,14 @@ model_args=()
 [ -z "${MODEL:-}" ] || model_args=(--model "$MODEL")
 # A peer lives minutes, so it uses the 5-minute prompt cache: writing it costs 1.25x the input price,
 # the 1-hour cache 2x. The runner clears the environment, so the variable is set here.
-exec env FORCE_PROMPT_CACHING_5M=1 claude \
+# json output ends in one result object; the filter writes its answer to RESULT and its token usage and cost to
+# RESULT's .usage.json (lib/claude-stream.py).
+set -o pipefail
+env FORCE_PROMPT_CACHING_5M=1 claude \
   -p \
   ${model_args[@]+"${model_args[@]}"} \
   --permission-mode "$permission_mode" \
   --settings "$settings" \
-  --output-format text \
+  --output-format json \
   "${tools[@]}" \
-  < "$brief" > "$result"
+  < "$brief" | python3 -I "$lib_dir/claude-stream.py" "$result"

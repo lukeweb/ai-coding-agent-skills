@@ -271,6 +271,12 @@ if [ -e "$result_abs" ] || [ -L "$result_abs" ]; then
   [ -f "$result_abs" ] && [ ! -L "$result_abs" ] || fail "existing RESULT is not a regular file" 2
   rm -f "$result_abs" || fail "cannot remove previous result file"
 fi
+# Token usage and cost of the call, written by adapters whose CLI reports them (claude): numbers only.
+usage_abs="${result_abs%.md}.usage.json"
+if [ -e "$usage_abs" ] || [ -L "$usage_abs" ]; then
+  [ -f "$usage_abs" ] && [ ! -L "$usage_abs" ] || fail "existing usage file is not a regular file" 2
+  rm -f "$usage_abs" || fail "cannot remove previous usage file"
+fi
 
 # Herdr adapters open a sibling Herdr pane, so they need the lead's pane and socket. These IDs
 # are not secrets; the adapters do not forward them to the peer process. Background adapters get none.
@@ -337,3 +343,13 @@ case "$(sed -n '1p' "$result_abs")" in
 esac
 grep -qx '## Summary' "$result_abs" || fail "$agent result is missing the Summary section"
 echo "OK: $result_abs ($((SECONDS - call_start))s)"
+if [ -f "$usage_abs" ] && [ ! -L "$usage_abs" ]; then
+  python3 -I -c '
+import json, sys
+u = json.load(open(sys.argv[1]))
+cost = u.get("cost_usd")
+print("usage: input %d, output %d, cache write %d (5m %d, 1h %d), cache read %d, cost %s" % (
+    u["input_tokens"], u["output_tokens"], u["cache_creation_input_tokens"], u["ephemeral_5m_input_tokens"],
+    u["ephemeral_1h_input_tokens"], u["cache_read_input_tokens"], "n/a" if cost is None else "$%.4f" % cost))
+' "$usage_abs" 2>/dev/null || echo "usage: unreadable usage file $usage_abs"
+fi

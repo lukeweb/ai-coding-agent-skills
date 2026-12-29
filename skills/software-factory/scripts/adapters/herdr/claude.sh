@@ -39,7 +39,8 @@ lib_dir="$(cd "$(dirname "$0")" && pwd -P)/../../lib"
 . "$lib_dir/herdr-pane.sh"
 herdr_require_env
 
-# stream-json lets the pane show tool calls live; the filter writes only the final answer to RESULT.
+# stream-json lets the pane show tool calls live; the filter writes only the final answer to RESULT, and the
+# call's token usage and cost to RESULT's .usage.json.
 # Deny rules for secret files and agent credentials (lib/secret_paths.py); --restricted alone
 # would still let the peer read a .env inside the workspace. Write mode adds the sandbox settings.
 command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 3; }
