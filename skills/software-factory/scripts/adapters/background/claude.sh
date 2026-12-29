@@ -31,13 +31,14 @@ esac
 }
 [ -s "$brief" ] || { echo "brief missing or empty: $brief" >&2; exit 2; }
 
+lib_dir="$(cd "$(dirname "$0")" && pwd -P)/../../lib"  # before the cd: $0 may be relative
 cd "$WORKDIR" || { echo "cannot enter WORKDIR: $WORKDIR" >&2; exit 2; }
 # Deny rules for secret files and agent credentials (lib/secret_paths.py); --restricted alone
 # would still let the peer read a .env inside the workspace. Write mode adds the sandbox settings.
 command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 3; }
 settings_args=(claude-settings)
 [ "$mode" = read ] || settings_args=(claude-settings write "$WORKDIR")
-settings=$(python3 -I "$(cd "$(dirname "$0")" && pwd -P)/../../lib/secret_paths.py" "${settings_args[@]}") ||
+settings=$(python3 -I "$lib_dir/secret_paths.py" "${settings_args[@]}") ||
   { echo "cannot build the Claude deny settings" >&2; exit 3; }
 model_args=()
 [ -z "${MODEL:-}" ] || model_args=(--model "$MODEL")

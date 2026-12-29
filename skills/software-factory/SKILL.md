@@ -2,7 +2,7 @@
 name: software-factory
 description: >
   Takes one feature request through fixed stages (idea check, spec, design, build, check, review, fix, delivery) to a
-  reviewed change ready to commit. Roles (lead, architect, implementer, reviewer, test author) are assigned to agents
+  reviewed change ready to commit. Roles (lead, architect, implementer, reviewer, tester) are assigned to agents
   (Claude Code, Codex, Antigravity, or external API models such as OpenRouter) and models in one config file; every
   role but the lead can have several agents. The lead never implements, reviews or writes tests: those roles are
   separate agents, run as CLI processes or as the lead's subagents.
@@ -15,9 +15,8 @@ description: >
 
 # Software Factory
 
-> **Status: in development.** The configuration, the runner and adapters, and the lead, architect and implementer
-> roles are ready. The reviewer and test author role files are not written yet; feature and analysis runs both need
-> the reviewer. Until it is written, tell the user which part is missing and do not start a run.
+> **Status: in development.** The configuration, the runner and adapters, and all role files are written, but the
+> factory has not completed a full run yet. Before a run, tell the user so and get their agreement.
 
 ## Requirements
 
@@ -44,8 +43,8 @@ agent may open. `scripts/factory_config.py validate` checks the config; `resolve
 | **Lead** | Judges the idea, talks to the user, owns spec, tasks and decisions, integrates, delivers; designs when no architect is used; never implements, reviews or writes tests | write | required | required | no | `roles/lead.md` |
 | **Architect** | Writes the spec (what) and the design (how) from the lead's brief; in an analysis run, specs of the current code and a findings report. The lead itself unless `roles.architect.separate_agent` asks for a separate agent | read | optional | optional | feature: independent drafts; analysis: capabilities split | `roles/architect.md` |
 | **Implementer** | Code and its unit tests, following the project's standards | write | required | required | tasks shared by size, risk and strengths | `roles/implementer.md` |
-| **Reviewer** | Independent review; can be split into code, UI and security | read | required | required | every non-author reviews | to do |
-| **Test author** | Acceptance tests from the spec, before the code | write | – | required | tasks shared | to do |
+| **Reviewer** | Independent read-only review: design, spec, code, UI, security, fixes, the final change; can be split into code, UI and security | read | required | required | every non-author reviews | `roles/reviewer.md` |
+| **Tester** | Tests from outside, before and after the code: general, regression, security, performance, e2e | write | optional | required | one: every type; split: one type each | `roles/tester.md` |
 
 Each role has one file under `references/roles/`, which is both its specification and its instructions. Without an
 architect, the lead reads `architect.md` too and does that work itself; with one, the lead only sends that file in the
@@ -65,8 +64,8 @@ Agents exchange work only through self-contained brief and result files, via `sc
   independent reviewer is available, stop and ask the user.
 - A required role without an agent stops the run; never substitute silently.
 - The lead runs tests, lint and build; only real exit codes count.
-- The user approves the idea, the spec and the final change (`gates`). A spec changed after approval needs approval
-  again.
+- The user approves the idea, the spec and the final change, unless the user turned that gate off in `gates`
+  (`roles/lead.md`, *Gates*). A spec changed after approval needs the user's approval again.
 - No agent opens, prints or copies secret files (`.env`, keys, credentials) or environment variables. For peers this
   is enforced (`references/adapters.md`, *Secrets*): no inherited environment, `/proc` and secret files denied, no
   writes outside the workspace. The lead keeps the rule itself. Never put secrets in briefs; the runner refuses briefs
@@ -79,8 +78,9 @@ Agents exchange work only through self-contained brief and result files, via `sc
 
 ## Stages
 
-Feature run: intake → idea check (**user decides**) → spec (**user approves**) → design and design review → build →
-check → review → fix (at most `limits.fix_rounds`) → final approval (**user**) → deliver.
+Feature run: intake → idea check (**user decides**) → spec (**user approves**) → design and design review →
+tests before the code (testers, if configured) → build → check → tests after the code → review → fix (at most
+`limits.fix_rounds`) → final review → final approval (**user**) → deliver.
 
 Analysis run: intake → capability map (**user chooses**) → specs of current behaviour and findings report → spec
 review → specs approved (**user**) → deliver the specs. No code changes.

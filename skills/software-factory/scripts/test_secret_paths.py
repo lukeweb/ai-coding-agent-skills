@@ -62,6 +62,31 @@ class SecretPaths(unittest.TestCase):
         with self.assertRaises(KeyError):
             sp.codex_config("admin")
 
+    def test_codex_config_denies_project_secrets_from_a_worktree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = os.path.realpath(tmp)
+            wt = os.path.join(project, ".agent-workflow", "worktrees", "feat-x")
+            other = os.path.join(project, ".agent-workflow", "worktrees", "feat-y")
+            for d in (wt, other, os.path.join(project, "app")):
+                os.makedirs(d)
+            for f in (".env", "app/.env.local", ".agent-workflow/worktrees/feat-x/deep/a/b/c/d/e/f/key.pem",
+                      ".agent-workflow/worktrees/feat-y/.env", ".env.example"):
+                path = os.path.join(project, f)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, "w").close()
+            fs = tomllib.loads("\n".join(sp.codex_config("write", wt)))["permissions"]["factory"]["filesystem"]
+            denied = {k for k, v in fs.items() if v == "deny" and k.startswith("/")}
+            for f in (".env", "app/.env.local", ".agent-workflow/factory.secrets.yml",
+                      ".agent-workflow/worktrees/feat-x/deep/a/b/c/d/e/f/key.pem", ".agent-workflow/worktrees/feat-y/.env"):
+                self.assertIn(os.path.join(project, f), denied, f)
+            self.assertNotIn(os.path.join(project, ".env.example"), denied)
+            self.assertNotIn(project, denied)  # Codex must still read the parents' AGENTS.md
+            self.assertEqual(fs[":workspace_roots"]["."], "write")
+            plain = tomllib.loads("\n".join(sp.codex_config("read", os.path.join(project, "app"))))
+            self.assertIn(os.path.join(project, "app", ".env.local"), plain["permissions"]["factory"]["filesystem"])
+        with self.assertRaises(ValueError):
+            sp.codex_config("read", "/nonexistent/factory-test")
+
     def test_is_secret(self):
         for path in (".env", "app/.env", ".env.local", "config/.env.production.local", "certs/server.pem",
                      "id_ed25519", ".envrc", "deploy/credentials.json"):

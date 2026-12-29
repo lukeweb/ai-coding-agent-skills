@@ -24,7 +24,8 @@ With `herdr` outside Herdr, the runner fails; it never falls back to `background
 | `antigravity` | yes, needs the deny rules in its settings | no |
 | external with `engine: api` | text only: it cannot read files, so put the code or diff in the brief | no |
 
-A writing peer cannot commit in its worktree; the lead takes its diff. A `claude` peer is the same agent as a `claude`
+A writing peer does not commit in its worktree; the lead commits an accepted result there (`result: TNN`, on the
+worktree's own branch). A `claude` peer is the same agent as a `claude`
 lead. Claude write mode uses `--restricted` (user and project settings ignored), `--permission-mode dontAsk` and the
 settings from `scripts/lib/secret_paths.py claude-settings write WORKDIR`: its shell commands cannot read the primary
 tree, only the worktree and the repository's `.git`.

@@ -7,19 +7,21 @@ existing code into specs of its current behaviour and a report of findings (*Ana
 
 - **No separate architect** (`roles.architect.separate_agent: false` or no `roles.architect`, or `auto` at or below
   `auto_above_tasks`: the lead's task estimate in a feature run, the number of chosen capabilities in an analysis
-  run): the lead is also the architect. The lead reads this file, does *Work* (or *Analysis work*), and follows *When
-  the lead is the architect*. *When you are a peer* does not apply.
+  run): the lead is also the architect. The lead reads this file and does *Work* (or *Analysis work*), with the
+  differences in its own file (`lead.md`, step 5). *When you are a peer* does not apply.
 - **Separate architect** (`separate_agent: true`, or `auto` above that limit): the architect is an agent separate from
   the lead, on the model its entry names: a CLI process started by the runner or, with `subagent: true`, the lead's
   own subagent. The lead sends this file in each architect brief, without reading it itself. The architect does *Work*
-  (or *Analysis work*) and follows *When you are a peer*. *When the lead is the architect* does not apply.
+  (or *Analysis work*) and follows *When you are a peer*.
 
 ## Input
 
 The kind of run (feature or analysis); the idea, or the capabilities to analyse, and the user's answers; paths to the
-docs, code and existing specs to read; the spec format (OpenSpec, the project's own, or `assets/spec-template.md`);
-what is out of scope. On a second round also the earlier draft and its version, the new answers, and whether the
-spec, the design or both may change. If something needed is missing, make it an open question; never guess.
+docs, code and existing specs to read; the spec format (OpenSpec, the project's own, or the factory's template, whose
+text is in the brief); what is out of scope. On a second round also the earlier draft and its version, the new
+answers, and whether the spec, the design or both may change. If something needed is missing, make it an open
+question; never guess.
+
 
 ## Work
 
@@ -33,7 +35,7 @@ spec, the design or both may change. If something needed is missing, make it an 
 6. **Libraries:** prefer the standard library, dependencies the project already has, or a little own code. If a task
    really needs a new library, name the problem and what the library must do, and list up to 5 candidates ranked by
    fit, with option 0 "no new library". As a peer you cannot check them online: mark them unverified; the lead
-   verifies them (`references/libraries.md`).
+   verifies them.
 7. **Found along the way:** bugs, security or performance problems you notice outside the task go in a short list
    (`path:line`, one line each). Never widen the spec or design to fix them.
 
@@ -95,14 +97,3 @@ In an analysis run, replace `## Spec` and `## Design` with `## Specs (version N)
 `## Report` (the findings by category); keep the other sections.
 
 On a second round, return only what changed, marked with the new version.
-
-## When the lead is the architect
-
-- The input is what you gathered in your steps 2–4; read only what the design needs.
-- Write specs in the chosen format where the project keeps them (the built-in template: in `spec_dir`), the analysis
-  report (`references/analysis.md`) and the design, with its facts and assumptions, in the run folder. Record each
-  document's version in `state.md`.
-- A needed library: research and verify the candidates yourself (`references/libraries.md`) and put the ranked list
-  in the spec.
-- Ask the user the open questions in one batch; at most `limits.question_rounds` rounds.
-- You still do not review your own design: the design review goes to a reviewer of another agent (lead, step 5).

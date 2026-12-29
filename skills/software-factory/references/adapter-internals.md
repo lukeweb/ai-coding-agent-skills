@@ -27,10 +27,13 @@ workspace, and passes the peer only `PATH`, `HOME`, `TMPDIR`, locale, `TERM`, `W
 
 - **Codex:** the adapter passes a permission profile built by `scripts/lib/secret_paths.py` (`-c default_permissions`
   and `-c permissions=…`) instead of `--sandbox`, because `--sandbox` silently replaces a profile. Everything is
-  readable except secret files, agent credentials and `/proc`; in `write` mode only the workspace is writable, so
-  `/tmp`, `$TMPDIR` and `HOME` are not. Inside the sandbox, denied files are hidden, so `git status` there shows them
-  as modified; the files on disk are unchanged. A Codex peer cannot commit from a worktree, because the worktree's Git
-  directory is outside the workspace.
+  readable except secret files, agent credentials and `/proc`. The secret-file globs cover only the workspace, so the
+  profile also denies by absolute path the secret files found in the worktree and, for a factory worktree, those of
+  the project around it and `.agent-workflow/factory.secrets.yml` (checked live: `../../../.env` is denied). Denying
+  the whole project fails: Codex then cannot load the parents' `AGENTS.md`. In `write` mode only the workspace is
+  writable, so `/tmp`, `$TMPDIR` and `HOME` are not. Inside the sandbox, denied files are hidden, so `git status`
+  there shows them as modified; the files on disk are unchanged. A Codex peer cannot commit from a worktree, because
+  the worktree's Git directory is outside the workspace.
 - **Claude:** `--settings` adds `Read(…)` deny rules for the same paths; they also stop `Grep` and `Glob`, and `Edit`
   and `Write` on them. Write mode allows `Edit` only under `WORKDIR` (anything else that would ask is denied by
   `dontAsk`) and runs `Bash` only in Claude's sandbox (`failIfUnavailable`, no unsandboxed retry, no excluded

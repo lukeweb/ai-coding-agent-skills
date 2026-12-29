@@ -235,11 +235,67 @@ class Invalid(unittest.TestCase):
         self.assertError(config(architect_mode="enabled"), "architect_mode moved to roles.architect.separate_agent")
         self.assertError(config(limits={"architect_min_tasks": 4}), "moved to roles.architect.auto_above_tasks")
 
-    def test_advanced_needs_independent_test_author(self):
-        self.assertError(config(profile="advanced"), "needs roles.test_author")
-        cfg = config(profile="advanced", roles__implementer={"agent": "codex"}, roles__test_author={"agent": "codex"},
-                     roles__reviewer={"agent": "antigravity"})
-        self.assertError(cfg, "test_author must include an agent other than implementer codex")
+    def test_tester_profiles(self):
+        self.assertEqual(config().errors, [])  # simple: tester optional
+        self.assertError(config(profile="advanced"), "the advanced profile needs roles.tester")
+        self.assertEqual(config(profile="advanced", roles__tester={"agent": "codex"}, roles__reviewer=[{"agent": "codex"}, {"agent": "antigravity", "model": "hydrogen-high"}]).errors, [])
+        self.assertError(config(roles__test_author={"agent": "codex"}), "roles.test_author moved to roles.tester")
+
+    def test_unsplit_tester_does_every_type(self):
+        cfg = config(roles__tester=[{"agent": "codex"}, {"agent": "claude", "model": "opus-5.6"}],
+                     roles__reviewer=[{"agent": "codex"}, {"agent": "antigravity", "model": "hydrogen-high"}])
+        self.assertEqual(cfg.errors, [])
+        for kind in fc.TEST_TYPES:
+            self.assertEqual(cfg.tester_key(kind), "tester")
+        self.assertEqual(cfg.resolve("tester.security", 2)[:2], ("claude", "claude-opus-5-6"))
+        with self.assertRaises(KeyError):
+            cfg.resolve("tester.fuzz", 1)
+
+    def test_split_tester_falls_back_to_general(self):
+        cfg = config(roles__tester={"general": {"agent": "codex"},
+                                    "security": [{"agent": "codex"}, {"agent": "antigravity", "model": "hydrogen-high"}]})
+        self.assertError(cfg, "cannot write as a peer")  # antigravity is read-only
+        cfg = config(roles__tester={"general": {"agent": "codex"}, "e2e": {"agent": "claude", "model": "opus-5.6"},
+                                    "regression": {"agent": "codex", "subagent": False}})
+        self.assertError(cfg, "no independent e2e tester for implementer claude")
+        cfg = config(roles__tester={"general": {"agent": "codex"}, "regression": {"agent": "codex"}},
+                     roles__reviewer=[{"agent": "codex"}, {"agent": "antigravity", "model": "hydrogen-high"}])
+        self.assertEqual(cfg.errors, [], cfg.errors)
+        self.assertEqual(cfg.tester_key("performance"), "tester.general")
+        self.assertEqual(cfg.resolve("tester.performance", 1)[0], "codex")
+        self.assertEqual(cfg.resolve("tester", 1)[0], "codex")
+        self.assertEqual(cfg.resolve("tester.regression", 1)[0], "codex")
+
+    def test_split_tester_errors(self):
+        self.assertError(config(roles__tester={"security": {"agent": "codex"}}), "needs roles.tester.general")
+        self.assertError(config(roles__tester={"general": {"agent": "codex"}, "fuzz": {"agent": "codex"}}),
+                         "unknown test type roles.tester.fuzz")
+
+    def test_review_kinds_resolve(self):
+        cfg = config(roles__reviewer={"code": {"agent": "codex"}, "ui": {"agent": "antigravity", "model": "hydrogen-high"}})
+        self.assertEqual(cfg.errors, [], cfg.errors)
+        for kind in ("design", "spec", "code", "security", "fix", "final"):
+            self.assertEqual(cfg.resolve(f"reviewer.{kind}", 1)[0], "codex")
+        self.assertEqual(cfg.resolve("reviewer.ui", 1)[0], "antigravity")
+        self.assertEqual(config().resolve("reviewer.final", 1)[0], "codex")  # unsplit reviewer does every kind
+        with self.assertRaises(KeyError):
+            cfg.resolve("reviewer.style", 1)
+
+    def test_tests_need_a_reviewer_other_than_their_tester(self):
+        # implementer claude, tester codex, only reviewer codex: nobody may review codex's tests
+        self.assertError(config(roles__tester={"agent": "codex"}),
+                         "no independent reviewer for tests written by tester codex")
+        cfg = config(roles__tester={"agent": "codex"},
+                     roles__reviewer=[{"agent": "codex"}, {"agent": "antigravity", "model": "hydrogen-high"}])
+        self.assertEqual(cfg.errors, [], cfg.errors)
+
+    def test_tester_independent_per_type(self):
+        # the implementer is claude (BASE): a type whose only tester is claude is not independent
+        self.assertError(config(roles__tester={"agent": "claude", "model": "opus-5.6"}),
+                         "no independent general tester for implementer claude")
+        cfg = config(roles__tester={"general": {"agent": "codex"}, "security": {"agent": "claude", "model": "opus-5.6"}})
+        self.assertError(cfg, "no independent security tester for implementer claude")
+        self.assertFalse(any("general tester" in e for e in cfg.errors))
 
     def test_malformed_values_are_errors_not_crashes(self):
         self.assertError(config(agents__codex={"sandbox_enforced": True, "models": [["x"]]}), "is not a model name")

@@ -13,8 +13,10 @@ An empty `MODEL` passes no model, so the CLI uses its default. For an external a
 `herdr pane close ID` after reading the result.
 
 Task names (`TASK_TYPE-ROLE`): `spec-architect`, `analysis-architect`, `spec-review-reviewer`,
-`design-review-reviewer`, `review-reviewer`, `review-ui-reviewer`, `review-security-reviewer`, `impl-implementer`,
-`fix-implementer`, `test-test-author`.
+`design-review-reviewer`, `review-reviewer` (code), `review-ui-reviewer`, `review-security-reviewer`,
+`fix-review-reviewer`, `final-review-reviewer`, `impl-implementer`, `fix-implementer`, `test-tester` (general),
+`test-regression-tester`, `test-security-tester`, `test-performance-tester`, `test-e2e-tester`, and `fix-tester` for a
+tester's fix task.
 
 ## Run directory
 
@@ -22,7 +24,8 @@ Task names (`TASK_TYPE-ROLE`): `spec-architect`, `analysis-architect`, `spec-rev
 first call. `RUN_ID` is unique: `YYYYMMDD-HHMMSS-slug` (lowercase letters, digits, hyphens). Worktrees live in
 `.agent-workflow/worktrees/BRANCH-with-/-replaced-by--/`; `.agent-workflow` must be gitignored.
 
-- `state.md`: scope, base commit, assignments, workspaces, worktrees (and their removal), status.
+- `state.md`: scope, base commit, assignments, workspaces, worktrees with their seed, result and fix commits and
+  ranges (and their removal), the dependency install per worktree, status.
 - `decisions.md`: the decision and reason for every finding, and the exact line
   `REVIEWED TNN: accepted|rejected — reason` after the lead reviews a `write` result, before integrating it.
 - The lead owns all run files; peers never modify them. A writing peer changes only its own worktree. A subagent

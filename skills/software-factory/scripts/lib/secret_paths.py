@@ -3,7 +3,7 @@
 Usage:
   python3 -I secret_paths.py claude-settings        JSON for `claude --settings` (read mode)
   python3 -I secret_paths.py claude-settings write WORKDIR   the same for write mode, confined to WORKDIR
-  python3 -I secret_paths.py codex-config MODE      `-c` values for `codex exec` (one per line), MODE read|write
+  python3 -I secret_paths.py codex-config MODE [WORKDIR]  `-c` values for `codex exec` (one per line), MODE read|write
   python3 -I secret_paths.py agy-deny               read_file(...) rules Antigravity settings must deny
   python3 -I secret_paths.py is-secret PATH         exit 0 if PATH (relative to the repo) is a secret file
 
@@ -74,6 +74,14 @@ def worktree_secrets(workdir):
     return sorted(found)
 
 
+def factory_project(workdir):
+    """The project root if workdir is one of its worktrees (PROJECT/.agent-workflow/worktrees/NAME), else None."""
+    parent = os.path.dirname(os.path.realpath(workdir))
+    if os.path.basename(parent) == "worktrees" and os.path.basename(os.path.dirname(parent)) == ".agent-workflow":
+        return os.path.dirname(os.path.dirname(parent))
+    return None
+
+
 def claude_settings(workdir=None):
     """Read mode: deny rules only. Write mode (workdir given): edits allowed only under workdir, shell commands only
     in Claude's sandbox with no network and no way out of it, and refuse to start when the sandbox cannot run."""
@@ -88,9 +96,8 @@ def claude_settings(workdir=None):
     # Secret files already in the worktree (committed ones) are denied to shell commands by absolute path, as the
     # sandbox's allowRead covers the whole worktree.
     filesystem = {"denyRead": [f"~/{h}" for h in HOME] + worktree_secrets(workdir)}
-    parent = os.path.dirname(workdir)
-    if os.path.basename(parent) == "worktrees" and os.path.basename(os.path.dirname(parent)) == ".agent-workflow":
-        project = os.path.dirname(os.path.dirname(parent))
+    project = factory_project(workdir)
+    if project:
         filesystem["denyRead"].append(project)
         filesystem["allowRead"] = [workdir, os.path.join(project, ".git")]
     return json.dumps({
@@ -109,11 +116,25 @@ def toml_str(s):
     return json.dumps(s)  # a JSON string is a valid TOML basic string here
 
 
-def codex_config(mode):
+def codex_config(mode, workdir=None):
+    """The permission profile. The workspace globs cover only the workspace, so with workdir given, secret files are
+    also denied by absolute path: those in the worktree and, for a factory worktree, those of the project around it
+    (its .env, .agent-workflow/factory.secrets.yml, even if missing now). Denying the whole project is not possible:
+    Codex then fails to load the AGENTS.md files of the parent folders."""
     access = {"read": "read", "write": "write"}[mode]
     workspace = ", ".join([f'"." = "{access}"'] + [f"{toml_str(p)} = \"deny\"" for p in PROJECT])
-    root = ", ".join(['":root" = "read"', '"/proc" = "deny"'] +
-                     [f"{toml_str('~/' + h)} = \"deny\"" for h in HOME])
+    entries = ['":root" = "read"', '"/proc" = "deny"'] + [f"{toml_str('~/' + h)} = \"deny\"" for h in HOME]
+    if workdir is not None:
+        workdir = os.path.realpath(workdir)
+        if not os.path.isdir(workdir):
+            raise ValueError("workdir must be an existing directory")
+        project = factory_project(workdir)
+        paths = worktree_secrets(workdir)
+        if project:
+            paths += worktree_secrets(project)  # other worktrees included
+            paths.append(os.path.join(project, ".agent-workflow", "factory.secrets.yml"))
+        entries += [f'{toml_str(p)} = "deny"' for p in sorted(set(paths))]
+    root = ", ".join(entries)
     table = (f'{{ factory = {{ filesystem = {{ glob_scan_max_depth = 6, {root}, '
              f'":workspace_roots" = {{ {workspace} }} }} }} }}')
     return ['default_permissions="factory"', f"permissions={table}"]
@@ -148,8 +169,12 @@ def main(argv):
         except ValueError as e:
             print(e, file=sys.stderr)
             return 2
-    elif argv[1:2] == ["codex-config"] and argv[2:3] in (["read"], ["write"]):
-        print("\n".join(codex_config(argv[2])))
+    elif argv[1:2] == ["codex-config"] and argv[2:3] in (["read"], ["write"]) and len(argv) in (3, 4):
+        try:
+            print("\n".join(codex_config(argv[2], argv[3] if len(argv) == 4 else None)))
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            return 2
     elif argv[1:2] == ["is-secret"] and len(argv) == 3:
         return 0 if is_secret(argv[2]) else 1
     elif argv[1:2] == ["agy-deny"]:

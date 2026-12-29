@@ -9,7 +9,10 @@ Usage:
       Print `agent=A model=M subagent=B transport=T timeout=S engine=E provider=P base_url=U wire_api=W` for entry N
       (1-based, default 1) of ROLE. engine is cli for claude/codex/antigravity; codex or api for an external agent,
       whose key the runner reads from factory.secrets.yml next to CONFIG.
-      ROLE is lead, architect, implementer, test_author, reviewer, or reviewer.code / .ui / .security.
+      ROLE is lead, architect, implementer, reviewer, reviewer.KIND (design, spec, code, ui, security, fix, final:
+      ui and security resolve to their own entries if split, every other kind to reviewer.code), tester, or
+      tester.general / .security / .regression / .performance / .e2e. A tester type without its own entries resolves
+      to tester.general, and with an unsplit tester to tester.
       model is the CLI model id, or empty: then pass no MODEL and the CLI uses its own default.
       subagent is false (a separate CLI process started with run-agent.sh) or true (the lead's own subagent on
       that model). The lead never takes a role entry itself.
@@ -49,7 +52,7 @@ MODELS = {
 WRITE_CAPABLE = {"codex", "claude"}
 # Programs the Claude sandbox needs on Linux; without them a claude write call refuses to start.
 CLAUDE_SANDBOX_LINUX = ("bwrap", "socat")
-ROLES_WITH_SUBAGENT = {"architect", "implementer", "reviewer", "test_author"}
+ROLES_WITH_SUBAGENT = {"architect", "implementer", "reviewer", "tester"}
 MODEL_ID = re.compile(r"[A-Za-z0-9._:/-]+")
 PROVIDER = re.compile(r"[a-z0-9-]+")
 BASE_URL = re.compile(r"(https://[A-Za-z0-9.-]+|http://(127\.0\.0\.1|localhost))(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?")
@@ -59,10 +62,13 @@ TOP_KEYS = {"profile", "transport", "agents", "roles", "gates", "limits",
 LIMIT_DEFAULTS = {"fix_rounds": 2, "question_rounds": 1, "peer_timeout_seconds": 900}
 ARCHITECT_KEYS = {"separate_agent", "auto_above_tasks", "agents"}
 MOVED = {"architect_mode": "roles.architect.separate_agent",
-         "limits.architect_min_tasks": "roles.architect.auto_above_tasks"}
-ROLE_KEYS = {"lead", "architect", "implementer", "reviewer", "test_author"}
-REVIEW_TYPES = ("code", "ui", "security")
-WRITE_ROLES = {"implementer", "test_author"}
+         "limits.architect_min_tasks": "roles.architect.auto_above_tasks",
+         "roles.test_author": "roles.tester"}
+ROLE_KEYS = {"lead", "architect", "implementer", "reviewer", "tester"}
+REVIEW_TYPES = ("code", "ui", "security")  # config keys of a split reviewer
+REVIEW_KINDS = ("design", "spec", "code", "ui", "security", "fix", "final")  # what the lead asks for
+TEST_TYPES = ("general", "security", "regression", "performance", "e2e")
+WRITE_ROLES = {"implementer", "tester"}
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -265,7 +271,7 @@ class Config:
                 self.err(f"{where}: subagent must be true or false")
                 sub = False
             elif sub and key.split(".")[0] not in ROLES_WITH_SUBAGENT:
-                self.err(f"{where}: subagent applies only to architect, implementer, reviewer and test_author")
+                self.err(f"{where}: subagent applies only to architect, implementer, reviewer and tester")
                 sub = False
             out.append((agent, model))
             modes.append(sub)
@@ -324,7 +330,10 @@ class Config:
             self.err("roles must be a mapping")
             return
         for key in sorted(set(roles) - ROLE_KEYS):
-            self.warnings.append(f"unknown role: {key}")
+            if f"roles.{key}" in MOVED:
+                self.err(f"roles.{key} moved to {MOVED['roles.' + key]}")
+            else:
+                self.warnings.append(f"unknown role: {key}")
         if roles.get("lead") is None:
             self.err("roles.lead is required")
             return
@@ -340,11 +349,20 @@ class Config:
         else:
             self.entries["implementer"] = self._entries("implementer", roles["implementer"])
         self._check_architect(roles.get("architect"))
-        if self.profile == "advanced":
-            if roles.get("test_author") is None:
-                self.err("the advanced profile needs roles.test_author")
-            else:
-                self.entries["test_author"] = self._entries("test_author", roles["test_author"])
+        tester = roles.get("tester")
+        if tester is None:
+            if self.profile == "advanced":
+                self.err("the advanced profile needs roles.tester")
+        elif isinstance(tester, dict) and "agent" not in tester:
+            for t in sorted(set(tester) - set(TEST_TYPES)):
+                self.err(f"unknown test type roles.tester.{t}; use {', '.join(TEST_TYPES)}")
+            if tester.get("general") is None:
+                self.err("a split tester needs roles.tester.general (it takes every type without its own entries)")
+            for t in TEST_TYPES:
+                if tester.get(t) is not None:
+                    self.entries[f"tester.{t}"] = self._entries(f"tester.{t}", tester[t])
+        else:
+            self.entries["tester"] = self._entries("tester", tester)
         reviewer = roles.get("reviewer")
         if reviewer is None:
             self.err("roles.reviewer is required")
@@ -405,7 +423,8 @@ class Config:
 
     def _check_independence(self):
         code_reviewers = {a for a, _ in self.entries.get("reviewer", self.entries.get("reviewer.code", []))}
-        for agent, _ in self.entries["implementer"]:
+        implementers = sorted({a for a, _ in self.entries["implementer"]})  # once per agent, not per model
+        for agent in implementers:
             if not code_reviewers - {agent}:
                 self.err(f"no independent code reviewer for implementer {agent}; add a reviewer with another agent")
             for kind in ("ui", "security"):
@@ -418,13 +437,47 @@ class Config:
         for agent in designers:
             if not code_reviewers - {agent}:
                 self.err(f"no independent design reviewer for {agent}; add a reviewer with another agent")
-        if "test_author" in self.entries:
-            authors = {a for a, _ in self.entries["test_author"]}
-            for agent, _ in self.entries["implementer"]:
-                if not authors - {agent}:
-                    self.err(f"test_author must include an agent other than implementer {agent}")
+        for kind in TEST_TYPES:
+            key = self.tester_key(kind)
+            if key is None:
+                continue
+            testers = {a for a, _ in self.entries[key]}
+            for agent in implementers:
+                if not testers - {agent}:
+                    self.err(f"no independent {kind} tester for implementer {agent}; "
+                             f"{key} needs an agent other than {agent}")
+        tester_agents = sorted({a for k, v in self.entries.items() if k.split(".")[0] == "tester" for a, _ in v})
+        for agent in tester_agents:
+            if not code_reviewers - {agent}:
+                self.err(f"no independent reviewer for tests written by tester {agent}; add a reviewer with another "
+                         "agent")
+
+    def reviewer_key(self, kind):
+        """The entries that do review KIND: ui and security their own if split, every kind else the code reviewer."""
+        own = (f"reviewer.{kind}",) if kind in ("ui", "security") else ()
+        for key in own + ("reviewer.code", "reviewer"):
+            if key in self.entries:
+                return key
+        return None
+
+    def tester_key(self, kind):
+        """The entries that do test type KIND: its own, else tester.general, else the unsplit tester."""
+        for key in (f"tester.{kind}", "tester.general", "tester"):
+            if key in self.entries:
+                return key
+        return None
 
     def resolve(self, key, n):
+        if key == "tester" or key.startswith("tester."):
+            kind = key.split(".", 1)[1] if "." in key else "general"
+            if kind not in TEST_TYPES:
+                raise KeyError(f"unknown test type {kind}; use {', '.join(TEST_TYPES)}")
+            key = self.tester_key(kind) or key
+        if key.startswith("reviewer."):
+            kind = key.split(".", 1)[1]
+            if kind not in REVIEW_KINDS:
+                raise KeyError(f"unknown review kind {kind}; use {', '.join(REVIEW_KINDS)}")
+            key = self.reviewer_key(kind) or key
         if key not in self.entries:
             raise KeyError(f"role {key} is not configured")
         entries = self.entries[key]

@@ -41,7 +41,7 @@ fi
 # is writable (not /tmp or HOME). Both deny secret files, agent credentials and /proc.
 command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 3; }
 profile=()
-while IFS= read -r line; do profile+=(-c "$line"); done < <(python3 -I "$(cd "$(dirname "$0")" && pwd -P)/../../lib/secret_paths.py" codex-config "$mode")
+while IFS= read -r line; do profile+=(-c "$line"); done < <(python3 -I "$(cd "$(dirname "$0")" && pwd -P)/../../lib/secret_paths.py" codex-config "$mode" "$WORKDIR")
 [ "${#profile[@]}" -eq 4 ] || { echo "cannot build the Codex permission profile" >&2; exit 3; }
 # The provider: a Codex custom model provider whose key Codex reads from FACTORY_PROVIDER_API_KEY.
 # provider_key.py sets that variable for the Codex process only, from the secrets file; commands

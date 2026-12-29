@@ -16,7 +16,7 @@
 #                               agent only); it has the lead's permissions and
 #                               none of the runner's protections
 
-profile: simple # simple | advanced (advanced adds the test author and parallel tasks)
+profile: simple # simple | advanced (advanced requires a tester and allows parallel tasks)
 
 # transport: herdr # peers in visible Herdr panes (lead inside Herdr); default: background
 
@@ -118,7 +118,8 @@ roles:
   # implementer's tasks would get claude); the lead merges duplicate findings. Each extra reviewer agent
   # adds one review call per task.
   reviewer:
-    - { agent: codex } # empty model = CLI default
+    - { agent: codex } # empty model = CLI default; reviews claude's code
+    - { agent: claude, model: sonnet-5.5 } # reviews codex's tests
   # ...or split by type; each type is one entry or a list. code is required;
   # ui runs when ui_paths match, security when security_paths match:
   # reviewer:
@@ -128,11 +129,20 @@ roles:
   #   ui:       { agent: openrouter-reviewer, model: google/gemini-2.5-pro }
   #   security: { agent: codex }
 
-  # Advanced profile only. Writes acceptance tests before the code; never the
-  # same agent as the task's implementer. Several entries: tasks are shared.
-  # Reviewers and test authors also take subagent: true.
-  # test_author:
-  #   agent: codex
+  # Optional in simple, required in advanced. Tests each task from outside,
+  # before and after the code; never the same agent as the task's implementer.
+  # One entry or a list does every test type:
+  # tester:
+  #   - { agent: codex }
+  # ...or split by type; general is required and takes every type without
+  # its own entries; security runs on security_paths, e2e on ui_paths:
+  tester:
+    general: { agent: codex } # another agent than the implementers (claude)
+  #   regression:  { agent: codex }
+  #   security:    { agent: codex }
+  #   performance: { agent: codex }
+  #   e2e:         { agent: codex }
+  # Reviewers and testers also take subagent: true.
 
 gates: # user approvals
   idea: true

@@ -36,7 +36,7 @@ fi
 # is writable (not /tmp or HOME). Both deny secret files, agent credentials and /proc.
 command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 3; }
 profile=()
-while IFS= read -r line; do profile+=(-c "$line"); done < <(python3 -I "$(cd "$(dirname "$0")" && pwd -P)/../../lib/secret_paths.py" codex-config "$mode")
+while IFS= read -r line; do profile+=(-c "$line"); done < <(python3 -I "$(cd "$(dirname "$0")" && pwd -P)/../../lib/secret_paths.py" codex-config "$mode" "$WORKDIR")
 [ "${#profile[@]}" -eq 4 ] || { echo "cannot build the Codex permission profile" >&2; exit 3; }
 model_args=()
 [ -z "${MODEL:-}" ] || model_args=(-m "$MODEL")

@@ -23,12 +23,12 @@ file; the skill does not use other skills' configuration.
 | `transport` | `herdr` (`references/adapters.md`); leave it out for `background` | `background` |
 | `agents.<name>` | CLI agents: `sandbox_enforced` (bool), `models` (short names). External agents: see below. Both: `strengths` and `model_strengths` | – |
 | `roles` | see below | – |
-| `gates` | `idea` (in an analysis run: the capability map), `spec`, `final`: true or false | all true |
+| `gates` | `idea` (in an analysis run: the capability map), `spec`, `final`: true (the lead waits for the user) or false (the lead decides, records it and tells the user; `roles/lead.md`, *Gates*) | all true |
 | `limits` | `fix_rounds`, `question_rounds`, `peer_timeout_seconds` | 2, 1, 900 |
 | `spec` | `auto` (the format the project uses, else OpenSpec if installed, else ask the user), `openspec`, `builtin`, `project` (the project's own format) | `auto` |
 | `spec_dir` | relative path where built-in template specs are stored | `docs/specs` |
 | `checks` | commands run in order by the lead | `[]` |
-| `ui_paths`, `security_paths` | globs that trigger the UI and security reviews | `[]` |
+| `ui_paths`, `security_paths` | globs that trigger the UI and security reviews, and the e2e and security testers | `[]` |
 
 ## Roles
 
@@ -49,8 +49,8 @@ size, risk and strengths (`roles/lead.md`, *Assigning tasks*).
 | `lead` | yes | exactly one | – |
 | `architect` | no: without it the lead is the architect | see *Architect* | feature run: each drafts independently, the lead compares and merges; analysis run: each analyses different capabilities |
 | `implementer` | yes | one or a list | the lead shares tasks among them, one implementer per task |
-| `reviewer` | yes | one, a list, or split by type | each task is reviewed by every entry whose agent did not write it; the lead merges findings |
-| `test_author` | `advanced` only | one or a list | the lead shares tasks among them |
+| `reviewer` | yes | one, a list, or split by type | each part of a task is reviewed by every entry whose agent did not write it; the lead merges findings (`roles/lead.md`, *Reviews*) |
+| `tester` | `advanced` only; optional in `simple` | one, a list, or split by type | see *Tester* |
 
 ### Architect
 
@@ -69,10 +69,31 @@ means `separate_agent: true` with those agents; no `roles.architect` means the l
 `limits.architect_min_tasks` are errors that name their new place.
 
 A split reviewer has the keys `code` (required), `ui` and `security`, each one entry or a list. `ui` runs when the
-change touches `ui_paths`, `security` when it touches `security_paths`. Without a split, one reviewer covers every
-type that applies.
+change touches `ui_paths`, `security` when it touches `security_paths` or the spec has security requirements. Without
+a split, one reviewer covers every kind that applies. Review kinds (`roles/reviewer.md`): `design`, `spec`, `code`,
+`ui`, `security`, `fix`, `final`; `resolve reviewer.KIND` gives `ui` and `security` their own entries when split and
+every other kind the `code` entries.
 
-Address an entry as `ROLE N` (1-based), for example `factory_config.py resolve reviewer.code 2`.
+### Tester
+
+`roles.tester` tests each task from outside, before and after the code (`roles/tester.md`). Test types: `general`,
+`regression`, `security`, `performance`, `e2e`; the lead chooses the types per task (`roles/lead.md`, *Testing*).
+
+```yaml
+tester: { agent: codex }        # one entry or a list: these agents do every type
+
+tester:                         # or split by type; each one entry or a list
+  general: { agent: codex }     # required; takes every type without its own entries
+  security: { agent: codex, model: ~ }
+  e2e: { agent: claude, model: sonnet-5.5 }
+```
+
+A tester is a write role (own worktree). For every type, some tester agent must differ from each implementer agent,
+and some code reviewer must differ from each tester agent (a tester's tests are reviewed like code).
+`roles.test_author` is an error that names `roles.tester`.
+
+Address an entry as `ROLE N` (1-based), for example `factory_config.py resolve reviewer.code 2` or
+`resolve tester.security 1` (a type without its own entries resolves to `general`).
 
 ## Strengths
 
@@ -137,15 +158,17 @@ authenticated request to `/responses`. A real OpenRouter call and a full Codex-e
   short name for that agent.
 - `roles.implementer` is required. A CLI entry (`subagent: false`) needs `sandbox_enforced: true` and an adapter for
   the configured transport.
-- A peer in a write role (`implementer`, `test_author`) must support write mode: `codex`, `claude`, or an external
+- A peer in a write role (`implementer`, `tester`) must support write mode: `codex`, `claude`, or an external
   agent with `engine: codex`. A `claude` write peer on Linux without `bwrap` or `socat` is a warning: its calls fail.
 - `subagent` is a boolean, not allowed on `lead`, and `true` only with the lead's agent; a subagent is a warning (it
   runs with the lead's permissions). `strengths` and `model_strengths` hold lists of strings, for the agent's own
   models.
 - Independence, judged by agent identity (a `claude` peer or subagent is the same agent as a `claude` lead): every
   implementer and every designer (the architect, or the lead without one) has a code reviewer from another agent, and
-  so does every implementer for each configured `ui` and `security` review; in `advanced`, every implementer has a
-  test author from another agent. If the lead cannot find one at run time, it stops and asks the user; a review by the
-  same agent never counts as independent.
+  so does every implementer for each configured `ui` and `security` review; every implementer has, for each test type,
+  a tester from another agent, and every tester a code reviewer from another agent (when testers are configured). If
+  the lead cannot find one at run time, it stops and asks the user; a review by the same agent never counts as
+  independent.
+
 The script cannot check that a CLI really enforces its sandbox, that a model is still offered, or that the user gave
 an approval.
