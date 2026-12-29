@@ -14,7 +14,7 @@ A personal, tool-agnostic collection of reusable skills for AI coding agents. Ea
 | [Unit Testing](skills/unit-testing/SKILL.md) | Language-agnostic guidance for designing, writing, reviewing and improving unit tests, including contracts, scenarios, test doubles, isolation, determinism, verification and flaky or failing tests. |
 | [Multi-Agent Development](skills/multi-agent-dev/SKILL.md) | Coordinate a lead and separate coding-agent CLI processes (Codex, Claude Code, Antigravity) for independent review, read-only exploration or isolated implementation, with configuration, handoff and safety guidance. |
 | [Multi-Agent Herdr](skills/multi-agent-herdr/SKILL.md) | The same multi-agent workflow, with each peer running in a new [Herdr](https://herdr.dev) pane next to the lead so you can watch it live; requires the lead to run inside Herdr. |
-| [Software Factory](skills/software-factory/SKILL.md) | *In development.* Takes one feature request through fixed stages (idea check, spec, design, build, review, delivery) with roles assigned to agents and models in one config file (the lead coordinates; every other role is a separate agent, a CLI process or the lead's subagent), several agents per role, peers in the background or in visible Herdr panes, and user approval of the idea, the spec and the final change. Also analyses an existing project: specs of its current behaviour and a report of bugs, security and performance problems, missing features and proposals. |
+| [Software Factory](skills/software-factory/SKILL.md) | *In development.* Takes one feature request through fixed stages (idea check, spec, design, tests before the code, build, tests after the code, review, fixes, final review, delivery) with roles assigned to agents and models in one config file: the lead coordinates; the architect, implementers, testers (general, regression, security, performance, e2e) and reviewers are separate agents, run as CLI processes or as the lead's subagents, and never check their own agent's work. Peers run in the background or in visible Herdr panes, and the user approves the idea, the spec and the final change. Also analyses an existing project: specs of its current behaviour and a report of bugs, security and performance problems, missing features and proposals. **Setup and example configurations: [skills/software-factory/README.md](skills/software-factory/README.md).** |
 
 ## Repository structure
 
@@ -28,11 +28,11 @@ A personal, tool-agnostic collection of reusable skills for AI coding agents. Ea
     ├── multi-agent-dev/   # SKILL.md, assets/, references/ (prompts/), scripts/ (adapters/, lib/)
     ├── multi-agent-herdr/ # same layout as multi-agent-dev, plus Herdr pane scripts
     ├── reviewer/          # SKILL.md, references/criteria.md
-    ├── software-factory/  # SKILL.md, assets/, references/ (roles/), scripts/ (adapters/, lib/)
+    ├── software-factory/  # README.md (setup), SKILL.md, assets/, references/ (roles/), scripts/ (adapters/, lib/)
     └── unit-testing/      # SKILL.md
 ```
 
-Each skill lives in its own directory and is defined by a `SKILL.md` file. The file begins with YAML metadata (`name` and `description`) followed by the instructions for the agent. Supporting assets, references, prompts and scripts live alongside it when needed; open a skill's directory for the full file list. For `multi-agent-dev` and `multi-agent-herdr`, `agents.example.yml` is a proposal, not an active configuration; follow the skill's setup and permission guidance before invoking peer agents.
+Each skill lives in its own directory and is defined by a `SKILL.md` file. The file begins with YAML metadata (`name` and `description`) followed by the instructions for the agent. Supporting assets, references, prompts and scripts live alongside it when needed; open a skill's directory for the full file list. For `multi-agent-dev` and `multi-agent-herdr`, `agents.example.yml` is a proposal, not an active configuration; follow the skill's setup and permission guidance before invoking peer agents. A skill that needs setup has its own `README.md` for people (the software factory: [setup guide](skills/software-factory/README.md)).
 
 ## Using a skill
 

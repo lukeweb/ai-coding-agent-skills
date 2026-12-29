@@ -1,0 +1,294 @@
+# Software Factory
+
+> **Status: in development.** All roles and scripts are written and reviewed, but the factory has not completed a
+> full run yet. Watch your first runs closely.
+
+The software factory takes one feature request through fixed stages, from an idea to a reviewed change ready to
+commit. It can also analyse an existing project: it writes specs of the current behaviour and a report of bugs,
+security and performance problems, missing features and proposals.
+
+The agent you talk to is the **lead**. It coordinates and decides, but never writes code, reviews code or writes tests
+itself: every other role is a separate agent (Claude Code, Codex, Antigravity, or an external API model such as one on
+OpenRouter) on the model you choose for it.
+
+This file is for people setting the skill up. The agent's instructions are in [`SKILL.md`](SKILL.md) and
+[`references/`](references/).
+
+## How a run works
+
+```text
+idea check (you decide) → spec (you approve) → design + design review
+  → tests before the code → build → checks → tests after the code → reviews → fixes
+  → final review → final approval (you) → commit (push only with your separate approval)
+```
+
+| Role | What it does | Runs as |
+| --- | --- | --- |
+| **Lead** | talks to you, judges the idea, owns the spec, tasks and decisions, checks and integrates results | the agent you start the skill in |
+| **Architect** | writes the spec and the design; optional, otherwise the lead does it | read-only peer |
+| **Implementer** | writes the code and its unit tests, in its own Git worktree | writing peer |
+| **Tester** | tests from outside, before and after the code: general, regression, security, performance, e2e; optional in `simple` | writing peer |
+| **Reviewer** | independent, read-only review: design, spec, code, UI, security, fixes, the whole change | read-only peer |
+
+Independence is judged by agent, not model: code written by `claude` is reviewed and tested by another agent (for
+example `codex`), and tests written by `codex` are reviewed by another agent (for example `claude`). The config check
+refuses a setup that cannot meet this.
+
+Every peer runs through the skill's runner, as a background process or in a visible Herdr pane. The runner gives it a
+clean environment, denies it secret files (`.env`, keys, credentials, `factory.secrets.yml`), refuses briefs and
+results that look like they contain secrets, and lets writing peers write only in their own worktree under
+`.agent-workflow/worktrees/`. A role entry with `subagent: true` runs as the lead's own subagent instead: it is faster
+to set up but has none of these protections.
+
+## Requirements
+
+- Git, `python3` with PyYAML, GNU `timeout` (macOS: `brew install coreutils` for `gtimeout`).
+- The CLI of every agent you configure, logged in: `claude`, `codex`, `agy` (Antigravity).
+- A `claude` peer that writes code (implementer or tester) needs Claude's sandbox: on Linux `bubblewrap` and `socat`.
+  Without them the call refuses to start.
+- For visible panes (`transport: herdr`): [Herdr](https://herdr.dev), with the lead started inside a Herdr pane.
+
+## Setup
+
+1. **Install the skill.** Make the folder `skills/software-factory/` available to your agent as a skill, for example
+   for Claude Code in a project:
+
+   ```sh
+   mkdir -p .claude/skills
+   ln -s /path/to/ai-coding-agent-skills/skills/software-factory .claude/skills/software-factory
+   ```
+
+   Other agents: use their own skill or instruction-loading mechanism with `SKILL.md`.
+
+2. **Ignore the run folder.** Runs, briefs, results and worktrees live in `.agent-workflow/` in your project:
+
+   ```sh
+   echo ".agent-workflow/" >> .gitignore
+   ```
+
+3. **Create the config.** Copy the example and edit it (see *Example configurations* below):
+
+   ```sh
+   mkdir -p .agent-workflow
+   cp /path/to/software-factory/assets/factory.example.yml .agent-workflow/factory.yml
+   ```
+
+   At least set `roles`, the `models` your plans include, and `checks` (your test, lint and build commands: the lead
+   runs them, so review them). If you skip this step, the lead proposes a config on the first run and saves it only
+   after you confirm.
+
+4. **Agent-specific steps** (only for the agents you use). `sandbox_enforced: true` is your statement that the
+   agent's controls work on this machine; the factory cannot prove it, so check first:
+   - **Claude Code:** `claude -p` works and you are logged in. For a writing Claude peer on Linux, `bubblewrap` and
+     `socat` are installed: without them the call refuses to start (fail-closed). Read peers get only the `Read`,
+     `Grep` and `Glob` tools and stay in their working folder.
+   - **Codex:** `codex exec` works and you are logged in. The adapter passes its own permission profile (workspace
+     read-only, or writable only in the peer's worktree; secret files denied), so check that your Codex version
+     accepts `-c default_permissions` and that no host policy overrides it.
+   - **Antigravity (`agy`, read-only):** log in once with `agy`, then add the deny rules listed in the example config
+     to `~/.gemini/antigravity-cli/settings.json`. The secret-file rules are printed by
+     `python3 -I /path/to/software-factory/scripts/lib/secret_paths.py agy-deny`. The adapter refuses to run without
+     them.
+   - **External API agents:** copy `/path/to/software-factory/assets/factory.secrets.example.yml` to
+     `.agent-workflow/factory.secrets.yml`, put your key in it yourself and run `chmod 600` on it. Keys are read only
+     from this file, never from environment variables, and no agent (the lead included) opens it. `validate` needs
+     this file for every external agent you configure.
+
+   The adapters set their permissions themselves; nothing in your user config is changed, except the Antigravity
+   settings you edit yourself.
+
+5. **Check the config**, from the project root:
+
+   ```sh
+   python3 /path/to/software-factory/scripts/factory_config.py validate
+   ```
+
+   It prints each role with its agent, model and how it runs (`cli`, `subagent`), or the errors to fix. It never
+   prints a key.
+
+## Example configurations
+
+All examples pass `validate`. Short model names come from `MODELS` in `scripts/factory_config.py`; an empty `models`
+list (as for `codex`) means the CLI's own default model.
+
+### Minimal: Claude builds, Codex reviews
+
+```yaml
+profile: simple
+agents:
+  claude:
+    sandbox_enforced: true
+    models: [opus-5.6, sonnet-5.5]
+  codex:
+    sandbox_enforced: true
+    models: []
+roles:
+  lead: { agent: claude, model: opus-5.6 }
+  implementer: { agent: claude, model: sonnet-5.5 }
+  reviewer: { agent: codex }
+checks:
+  - npm test
+```
+
+The lead designs the feature itself (no `architect`); Codex reviews both the design and the code. No testers.
+
+### Mixed: tasks by size, testers on both sides
+
+```yaml
+profile: simple
+agents:
+  claude:
+    sandbox_enforced: true
+    models: [opus-5.6, sonnet-5.5, haiku-5.5]
+    model_strengths:
+      opus-5.6: [hard tasks, security-sensitive code]
+      haiku-5.5: [simple tasks, docs, boilerplate]
+  codex:
+    sandbox_enforced: true
+    models: []
+roles:
+  lead: { agent: claude, model: opus-5.6 }
+  implementer:
+    - { agent: claude, model: opus-5.6 }
+    - { agent: claude, model: haiku-5.5, subagent: true }
+    - { agent: codex }
+  reviewer:
+    - { agent: codex }
+    - { agent: claude, model: sonnet-5.5 }
+  tester:
+    - { agent: codex }
+    - { agent: claude, model: sonnet-5.5 }
+checks: [npm test, npm run lint]
+```
+
+The lead gives simple tasks to Haiku (as its own subagent: quick, but without the runner's sandbox), hard ones to
+Opus, and some to Codex. Each task is tested and reviewed by the agent that did not write it.
+
+### Advanced: separate architect, split testers and reviewers, Herdr panes
+
+```yaml
+profile: advanced
+transport: herdr
+agents:
+  claude:
+    sandbox_enforced: true
+    models: [opus-5.6, sonnet-5.5]
+  codex:
+    sandbox_enforced: true
+    models: []
+roles:
+  lead: { agent: claude, model: opus-5.6 }
+  architect:
+    separate_agent: auto # a separate architect only above 4 estimated tasks
+    auto_above_tasks: 4
+    agents:
+      - { agent: claude, model: opus-5.6 }
+      - { agent: codex }
+  implementer:
+    - { agent: claude, model: opus-5.6 }
+    - { agent: claude, model: sonnet-5.5 }
+  reviewer:
+    code:
+      - { agent: codex }
+      - { agent: claude, model: sonnet-5.5 }
+    security: { agent: codex }
+  tester:
+    general: { agent: codex }
+    security: { agent: codex }
+    e2e: { agent: codex }
+limits: { fix_rounds: 2, question_rounds: 1, peer_timeout_seconds: 1200 }
+checks: [npm test, npm run lint, npm run build]
+ui_paths: ["src/components/**", "src/pages/**"]
+security_paths: ["src/auth/**", "src/api/**"]
+```
+
+`advanced` requires testers and allows parallel tasks. A change under `security_paths` adds the security review and
+security tests; one under `ui_paths` adds the UI review (here done by the code reviewers) and e2e tests.
+
+### External models through OpenRouter
+
+```yaml
+profile: simple
+agents:
+  claude:
+    sandbox_enforced: true
+    models: [opus-5.6, sonnet-5.5]
+  openrouter-coder: # Codex CLI with OpenRouter: can read and write files
+    type: external
+    engine: codex
+    provider: openrouter
+    base_url: https://openrouter.ai/api/v1
+    wire_api: responses
+    sandbox_enforced: true
+    models: [qwen/qwen3-coder]
+  openrouter-reviewer: # one text-only API call: review only, the diff is in its brief
+    type: external
+    engine: api
+    provider: openrouter
+    base_url: https://openrouter.ai/api/v1
+    models: [google/gemini-2.5-pro]
+roles:
+  lead: { agent: claude, model: opus-5.6 }
+  implementer: { agent: openrouter-coder, model: qwen/qwen3-coder }
+  reviewer:
+    - { agent: claude, model: sonnet-5.5 }
+    - { agent: openrouter-reviewer, model: google/gemini-2.5-pro }
+```
+
+Needs `.agent-workflow/factory.secrets.yml` with `providers.openrouter.api_key` (setup step 4).
+
+### Other keys
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `gates.idea`, `gates.spec`, `gates.final` | `true` | the lead waits for your decision; `false`: it decides, records why and tells you (a push always needs your approval) |
+| `limits.fix_rounds` | `2` | fix rounds per task before the lead asks you |
+| `limits.question_rounds` | `1` | extra rounds with a separate architect |
+| `limits.peer_timeout_seconds` | `900` | time limit per peer call |
+| `spec` | `auto` | spec format: the project's own, else OpenSpec if installed, else the lead asks; or `openspec`, `builtin`, `project` |
+| `spec_dir` | `docs/specs` | where built-in template specs go |
+| `roles.architect.separate_agent` | – | `false` (the lead designs), `true`, or `auto` with `auto_above_tasks` |
+
+The full reference is [`references/configuration.md`](references/configuration.md).
+
+## Starting a run
+
+In your project, start the lead agent (inside a Herdr pane for `transport: herdr`) and ask, for example:
+
+- "Use the software factory to add CSV export to the reports page."
+- "Run a software factory analysis of this project."
+
+The lead validates the config, records which files you have uncommitted (and asks what to do with them), runs your
+`checks` as a baseline, and then works through the stages. It stops and asks you at each gate, when work would leave
+the approved scope, when it needs a new library, when a peer fails without a replacement, and after the fix-round
+limit.
+
+Everything a run does is recorded in `.agent-workflow/runs/<date>-<slug>/`: `state.md` (stage, roles, worktrees: a new
+session can resume from it), `decisions.md` (every accepted and rejected result and finding, with reasons),
+`briefs/` and `results/`. The final report lists, for each requirement, the test that covers it and its result,
+missing coverage, the findings and the checks that were actually run.
+
+## Troubleshooting
+
+| Problem | Cause and fix |
+| --- | --- |
+| `validate` reports "no independent reviewer" or "no independent … tester" | add a reviewer or tester of another agent than the one it would check |
+| a `claude` writing peer refuses to start | Claude's sandbox is missing: on Linux install `bubblewrap` and `socat` |
+| `transport: herdr` fails | the lead is not running inside a Herdr pane, or the `herdr` CLI is missing |
+| the Antigravity adapter refuses to run | the deny rules in `~/.gemini/antigravity-cli/settings.json` are missing (setup step 4) |
+| an external agent fails with a secrets error | create `.agent-workflow/factory.secrets.yml` with the key and `chmod 600` it |
+| peers report tests as "not run" | the worktree's dependencies could not be installed, or a tool needs a browser or service the sandbox cannot start; the lead runs or reports them |
+
+## Files
+
+| Path | Contents |
+| --- | --- |
+| [`SKILL.md`](SKILL.md) | the agent's entry point |
+| [`references/roles/`](references/roles/) | one file per role: its rules and instructions |
+| [`references/configuration.md`](references/configuration.md) | every config key and the validation rules |
+| [`references/adapters.md`](references/adapters.md), [`references/adapter-internals.md`](references/adapter-internals.md) | how peers run and what each can access |
+| [`assets/factory.example.yml`](assets/factory.example.yml) | the commented example config |
+| [`assets/factory.secrets.example.yml`](assets/factory.secrets.example.yml) | the template for API keys |
+| `scripts/factory_config.py` | `validate` and `resolve ROLE [N]` |
+| `scripts/run-agent.sh`, `scripts/adapters/`, `scripts/lib/` | the runner, the agent adapters and the secret checks |
+| `scripts/test_*.py` | tests: `python3 -m unittest discover -s scripts -p 'test_*.py'` |
