@@ -227,11 +227,13 @@ class Config:
                 elif not os.path.isfile(f):
                     self.warnings.append(f"peer_skills.{role}: {f} not found (paths are relative to the project root)")
                 else:
-                    # a symlink must not lead out of the project or to a secret file
+                    # A link may lead out of the project only into an installed skill (a folder with a SKILL.md, as
+                    # skill installers link them); never to a secret file.
                     root, real = os.path.realpath("."), os.path.realpath(f)
-                    if os.path.commonpath([root, real]) != root:
-                        self.err(f"peer_skills.{role}: {f} leads outside the project")
-                    elif secret_path(os.path.relpath(real, root)):
+                    inside = os.path.commonpath([root, real]) == root
+                    if not inside and not skill_root(real):
+                        self.err(f"peer_skills.{role}: {f} leads outside the project, and not into a skill folder")
+                    elif secret_path(os.path.relpath(real, root) if inside else os.path.basename(real)):
                         self.err(f"peer_skills.{role}: {f} leads to a secret file")
             self.peer_skills[role] = list(files)
 
@@ -594,6 +596,17 @@ class Config:
             if info["engine"] == "api":
                 extra["wire_api"] = ""
         return agent, model_id, sub, self.transport, self.limits["peer_timeout_seconds"], extra
+
+
+def skill_root(path):
+    """The nearest folder above PATH (a file) that holds a SKILL.md, or None. Stops at the home folder and /."""
+    stop = {os.path.realpath(os.path.expanduser("~")), "/"}
+    folder = os.path.dirname(path)
+    while folder not in stop and os.path.dirname(folder) != folder:
+        if os.path.isfile(os.path.join(folder, "SKILL.md")):
+            return folder
+        folder = os.path.dirname(folder)
+    return None
 
 
 def secret_path(path):

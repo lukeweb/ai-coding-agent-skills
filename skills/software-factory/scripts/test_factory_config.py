@@ -422,6 +422,17 @@ class Invalid(unittest.TestCase):
                 os.symlink("/etc/hostname", "host.md")
                 self.assertError(config(peer_skills={"tester": ["notes.md"]}), "notes.md leads to a secret file")
                 self.assertError(config(peer_skills={"tester": ["host.md"]}), "host.md leads outside the project")
+                # an installed skill linked from outside the project is accepted, its secret files are not
+                with tempfile.TemporaryDirectory() as outside:
+                    os.makedirs(os.path.join(outside, "unit-testing", "references"))
+                    for name in ("SKILL.md", "references/guide.md", "references/server.pem"):
+                        open(os.path.join(outside, "unit-testing", name), "w").close()
+                    os.symlink(os.path.join(outside, "unit-testing"), "skills/linked")
+                    linked = config(peer_skills={"tester": ["skills/linked/SKILL.md",
+                                                            "skills/linked/references/guide.md"]})
+                    self.assertEqual(linked.errors, [])
+                    os.symlink(os.path.join(outside, "unit-testing", "references", "server.pem"), "skills/notes.md")
+                    self.assertError(config(peer_skills={"tester": ["skills/notes.md"]}), "leads to a secret file")
             finally:
                 os.chdir(cwd)
         self.assertEqual(cfg.errors, [])

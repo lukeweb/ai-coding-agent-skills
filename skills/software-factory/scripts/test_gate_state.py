@@ -450,7 +450,13 @@ class ClaudeStream(unittest.TestCase):
         self.assertEqual(usage, {"input_tokens": 7, "output_tokens": 50, "cache_creation_input_tokens": 900,
                                  "cache_read_input_tokens": 3000, "ephemeral_5m_input_tokens": 900,
                                  "ephemeral_1h_input_tokens": 0, "cost_usd": 0.123457,
-                                 "models": ["claude-haiku-5-5"], "seconds": 4, "turns": 3})
+                                 "models": ["claude-haiku-5-5"], "seconds": 4, "turns": 3, "denied": 0})
+
+    def test_counts_denied_commands_without_their_text(self):
+        final = dict(self.FINAL, permission_denials=[{"tool_name": "Bash", "tool_input": {"command": "x" * 10001}}])
+        res, text, usage = self.run_filter([final])
+        self.assertEqual(usage["denied"], 1)
+        self.assertNotIn("xxxx", json.dumps(usage))
 
     def test_a_failed_call_keeps_its_usage_but_no_answer(self):
         res, text, usage = self.run_filter([dict(self.FINAL, subtype="error_max_turns", is_error=True)])

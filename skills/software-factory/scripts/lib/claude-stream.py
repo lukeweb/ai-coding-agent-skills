@@ -61,6 +61,8 @@ def save_usage(result_path, final):
     record["models"] = sorted(m for m in models if isinstance(m, str)) if isinstance(models, dict) else []
     record["seconds"] = round((final.get("duration_ms") or 0) / 1000)
     record["turns"] = final.get("num_turns") if isinstance(final.get("num_turns"), int) else None
+    denials = final.get("permission_denials")
+    record["denied"] = len(denials) if isinstance(denials, list) else 0  # how many, never which
     base = result_path[:-3] if result_path.endswith(".md") else result_path
     try:
         with open(base + ".usage.json", "w", encoding="utf-8") as out:

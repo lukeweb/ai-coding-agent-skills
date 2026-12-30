@@ -351,20 +351,32 @@ if [ "$status" -ne 0 ]; then
 fi
 [ -z "$result_secret" ] || fail "$agent $result_secret"
 
-[ -s "$result_abs" ] || fail "$agent produced no result file"
-case "$(sed -n '1p' "$result_abs")" in
-  '# Result: COMPLETE'|'# Result: PARTIAL'|'# Result: BLOCKED'|'# Result: FAILED') ;;
-  *) fail "$agent result has an invalid or missing status line" ;;
-esac
-grep -qx '## Summary' "$result_abs" || fail "$agent result is missing the Summary section"
-echo "OK: $result_abs ($((SECONDS - call_start))s)"
-if [ -f "$usage_abs" ] && [ ! -L "$usage_abs" ]; then
-  python3 -I -c '
+# The usage the adapter saved (claude only so far), also after an invalid result.
+show_usage() {
+  if [ -f "$usage_abs" ] && [ ! -L "$usage_abs" ]; then
+    python3 -I -c '
 import json, sys
 u = json.load(open(sys.argv[1]))
 cost = u.get("cost_usd")
 print("usage: input %d, output %d, cache write %d (5m %d, 1h %d), cache read %d, cost %s" % (
     u["input_tokens"], u["output_tokens"], u["cache_creation_input_tokens"], u["ephemeral_5m_input_tokens"],
     u["ephemeral_1h_input_tokens"], u["cache_read_input_tokens"], "n/a" if cost is None else "$%.4f" % cost))
+if u.get("denied"):
+    print("denied: %d command(s) denied (nobody can approve during a call; see the result)" % u["denied"])
 ' "$usage_abs" 2>/dev/null || echo "usage: unreadable usage file $usage_abs"
-fi
+  fi
+}
+[ -s "$result_abs" ] || { show_usage >&2; fail "$agent produced no result file"; }
+case "$(sed -n '1p' "$result_abs")" in
+  '# Result: COMPLETE'|'# Result: PARTIAL'|'# Result: BLOCKED'|'# Result: FAILED') ;;
+  *)
+    # The result is the peer's last message, already checked for secrets: its start usually says why it stopped.
+    echo "--- start of the result (not accepted) ---" >&2
+    head -n 15 "$result_abs" | secret_redact >&2
+    printf "\n--- end ---\n" >&2
+    show_usage >&2
+    fail "$agent result has an invalid or missing status line" ;;
+esac
+grep -qx '## Summary' "$result_abs" || fail "$agent result is missing the Summary section"
+echo "OK: $result_abs ($((SECONDS - call_start))s)"
+show_usage

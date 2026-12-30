@@ -32,7 +32,8 @@ write WORKDIR`: its shell commands cannot read the primary tree, only the worktr
 Both Claude adapters set `FORCE_PROMPT_CACHING_5M=1`: a peer lives minutes, so the 5-minute prompt cache (1.25× the
 input price to write) replaces the default 1-hour one (2×). They read Claude's JSON output through
 `scripts/lib/claude-stream.py`, which saves the answer as the result and the call's token usage and cost as
-`RESULT.usage.json`; the runner prints them after the call. Codex does not report usage in the mode its adapters use.
+`RESULT.usage.json` (with the number of denied commands); the runner prints them after the call, also after an
+invalid result. Codex does not report usage in the mode its adapters use.
 
 A subagent (`subagent: true`) does not go through the runner or an adapter: the lead's tool starts it, with the
 lead's permissions (`roles/lead.md`, *Running a subagent*).
@@ -61,7 +62,8 @@ git worktree add .agent-workflow/worktrees/NAME -b BRANCH BASE_COMMIT
 
 `NAME` is the branch with `/` replaced by `-`. Worktrees see committed files only. Record each worktree and branch in
 `state.md`. Before the final report, check it with `git -C WORKTREE status --short` and remove it with
-`git worktree remove`. Delete a branch only when the user asks, after checking it is merged.
+`git worktree remove`. The lead's cleanup deletes the run's worktree branches (`references/build.md`, *Cleanup*);
+delete any other branch only when the user asks, after checking it is merged.
 
 ## Herdr panes
 

@@ -16,8 +16,8 @@ description: >
 
 # Software Factory
 
-> **Status: in development.** The configuration, the runner and adapters, and all role files are written, but the
-> factory has not completed a full run yet. Before a run, tell the user so and get their agreement.
+> **Status: early use.** Two feature runs have completed in one project. Before the first run in a project, tell the
+> user so and get their agreement.
 
 ## Requirements
 
@@ -89,13 +89,15 @@ Agents exchange work only through self-contained brief and result files, via `sc
   not change.
 - Commit to the run's branch only after final approval (seed commits stay on worktree branches); push only after
   separate approval.
+- After delivery, a subagent on the smallest model (Claude: Haiku) removes the run's worktrees and their branches; the
+  run's own branch stays until the user merges it (`references/build.md`, *Cleanup*).
 
 ## Stages
 
 Feature run: intake → idea check (**user decides**) → spec (**user approves**) → design and design review rounds → tests
-before the code (testers, if configured) → build → gate → tests after the code → review (as many reviewers as the
-task's risk asks for) → fix (at most `limits.fix_rounds`, then the user decides) → base check, gate and final review →
-final approval (**user**) → deliver (a commit, or a pull request with `delivery: pr`).
+before the code (testers, if configured) → build (the implementer runs the tests) → gate → tests after the code → review
+(as many reviewers as the task's risk asks for) → fix (at most `limits.fix_rounds`, then the user decides) → base check,
+gate and final review → final approval (**user**) → deliver (a commit, or a pull request with `delivery: pr`).
 
 Spec run (a proposal, no code): intake → idea check (**user decides**) → spec and design with review rounds (one
 call reviews both) → spec approved (**user**) → final approval (**user**) → commit the specs.

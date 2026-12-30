@@ -1,7 +1,7 @@
 # Software Factory
 
-> **Status: in development.** All roles and scripts are written and reviewed, but the factory has not completed a
-> full run yet. Watch your first runs closely.
+> **Status: early use.** Two feature runs have completed in one project. Watch your first runs in a new project
+> closely.
 
 The software factory takes one feature request through fixed stages, from an idea to a reviewed change ready to
 commit. It can also analyse an existing project: it writes specs of the current behaviour and a report of bugs,
@@ -18,9 +18,9 @@ This file is for people setting the skill up. The agent's instructions are in [`
 
 ```text
 idea check (you decide) → spec (you approve) → design + design review (up to 3 rounds)
-  → tests before the code → build → gate (checks + protected files) → tests after the code
-  → reviews (more for riskier tasks) → fixes (then you decide) → base check, gate, final review
-  → final approval (you) → commit or pull request (push only with your separate approval)
+  → tests before the code → build (the implementer runs the tests) → gate (checks + protected files) → tests after the code
+  → reviews, reading the code only (more for riskier tasks) → fixes (then you decide) → base check, gate, final review
+  → final approval (you) → commit or pull request (push only with your separate approval) → cleanup
 ```
 
 A spec run stops after the reviewed spec and design (one review call covers both): a proposal you approve and commit,
@@ -46,6 +46,10 @@ One instance runs by default: one architect, one implementer per task, one code 
 at a time. Listing several entries under a role gives the lead choices, not more calls. The lead may suggest more (a
 second reviewer for a risky task, drafts by two architects) in the call plan it shows at each gate; it runs them only
 when you agree.
+
+The run's worktrees and their branches are removed after delivery by a small subagent (Haiku when the lead is
+Claude). The run's own branch stays until you merge it; at the start of a later run the lead offers to delete the
+merged ones.
 
 Every peer runs through the skill's runner, as a background process or in a visible Herdr pane. The runner gives it a
 clean environment, denies it secret files (`.env`, keys, credentials, `factory.secrets.yml`), refuses briefs and

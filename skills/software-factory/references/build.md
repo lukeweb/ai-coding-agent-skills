@@ -29,7 +29,9 @@ tests, code reviews and delivery. Read this file only then; spec and analysis ru
    - A `write` result: peers never commit, so read its work with `git -C WORKTREE status --porcelain` and `git -C
      WORKTREE diff` plus every untracked file it lists (never a secret file: one there is a finding; empty dotfiles such
      as `.bashrc` or `.gitconfig` that a `claude` sandbox leaves are placeholders: never stage them). Check that only
-     files in scope changed (a protected file included only if the scope names it). Record `REVIEWED TNN:
+     files in scope changed (a protected file included only if the scope names it). An `impl` or `fix` result must show
+     under *Verification* the task's tests, lint and type check run with the brief's commands and exit 0: a `COMPLETE`
+     without them is not accepted, so no tester or reviewer ever sees code its author has not run. Record `REVIEWED TNN:
      accepted|rejected — reason` in `decisions.md`. A rejected result: `reject TASK TNN` (`roles/lead.md`, *Run state*).
    - **Result commit.** Accepted: in the worktree, stage exactly the reviewed paths, compare `git diff --cached
      --name-only` with them, run `scripts/check-staged.sh` there (by its absolute path) and commit only when it exits
@@ -67,8 +69,8 @@ tests, code reviews and delivery. Read this file only then; spec and analysis ru
    run the `final-review` and act on its findings like any other. Then get the user's final approval (gate `final`,
    `roles/lead.md`, *Gates*), stage explicit paths, run `scripts/check-staged.sh` and commit only when it exits
    0. Push only after separate approval; with `delivery: pr`, after that approval push the run's branch and open a
-   pull request (`gh pr create`, the final report as its body); never merge it. Remove the worktrees and Herdr panes
-   this run created. Write the final report.
+   pull request (`gh pr create`, the final report as its body); never merge it. Close the Herdr panes this run
+   opened, clean up (*Cleanup*) and write the final report.
 
 ## After the fix-round limit
 
@@ -97,6 +99,22 @@ gives two choices. Give each task to one entry and record the entry and a one-li
 6. **Failed entry.** A failed call drops the entry for the run (`roles/lead.md`, *Calling a peer*, 5): give its
    unfinished tasks and fixes to the next suitable entry by these rules and tell the user. With no implementer left,
    stop and ask.
+
+## Cleanup
+
+After delivery, the run's worktrees and their branches hold only work that is already on the run's branch, or that
+was rejected or dropped. Hand their removal to a subagent on your tool's smallest model (Claude: Haiku; it needs no
+project knowledge), so it costs little; if your tool cannot start one, do it yourself. Its brief lists exactly:
+
+- each worktree of this run (`state.md`), first checked by you with `git -C PATH status --porcelain`: remove it with
+  `git worktree remove PATH`, adding `--force` only where you saw nothing but empty sandbox placeholders (`.bashrc`,
+  `.gitconfig` and the like); a worktree with any other change stays, and you tell the user;
+- each worktree branch of this run whose commits are applied, rejected or dropped (`state.md`): `git branch -D BRANCH`;
+- the run's own branch is never on the list: it holds the delivered change until the user merges it.
+
+The subagent runs only those commands, one per call, reports each with its exit code and changes nothing else (no
+checkout, reset, push or other branch). Check its report against `git worktree list` and `git branch --list`, and
+record the removals in `state.md`.
 
 ## Worktrees for dependent tasks
 

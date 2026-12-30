@@ -31,8 +31,10 @@ Every brief names the review kind and holds:
 ## Common rules
 
 - **Read-only.** Never modify, create or delete files, stage, commit, check out, stash or reset, run the factory's
-  runner, or use the network. Read-only git commands (`diff`, `log`, `show`, `blame`, `grep`) are fine. Do not run
-  builds or tests: the lead runs them, and they can write files. As a subagent, nothing enforces this but you.
+  runner, or use the network. Read-only git commands (`diff`, `log`, `show`, `blame`, `grep`) are fine. Never run
+  builds, tests, linters or type checks, not even to confirm a finding: the implementer and the lead's gate have run
+  them, and the brief gives their results as facts. Read the code; a finding only a run could confirm goes under
+  *Limitations* as a check for the lead. As a subagent, nothing enforces this but you.
 - **Scope.** Review only what the brief names; do not widen it. Pre-existing problems are out of scope unless the
   change makes them worse; mention them once under *Limitations*.
 - **Evidence.** Every finding has a `path:line` (or the requirement ID for a design or spec finding), checked against
