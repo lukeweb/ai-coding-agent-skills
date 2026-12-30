@@ -46,8 +46,8 @@ command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 3; 
 tmp_env=()
 tmp_arg=()
 if [ "$mode" = write ] && [ -n "${PEER_TMP:-}" ]; then
-  tmp_env=(TMPDIR="$PEER_TMP" XDG_CACHE_HOME="$PEER_TMP/cache" YARN_CACHE_FOLDER="$PEER_TMP/yarn"
-    npm_config_cache="$PEER_TMP/npm")
+  tmp_env=(FACTORY_TMP="$PEER_TMP" TMPDIR="$PEER_TMP" XDG_CACHE_HOME="$PEER_TMP/cache"
+    YARN_CACHE_FOLDER="$PEER_TMP/yarn" npm_config_cache="$PEER_TMP/npm")
   tmp_arg=("$PEER_TMP")
 fi
 profile=()
@@ -55,14 +55,17 @@ while IFS= read -r line; do profile+=(-c "$line"); done < <(python3 -I "$(cd "$(
 [ "${#profile[@]}" -eq 4 ] || { echo "cannot build the Codex permission profile" >&2; exit 3; }
 model_args=()
 [ -z "${MODEL:-}" ] || model_args=(-m "$MODEL")
+[ -z "${EFFORT:-}" ] || model_args+=(-c "model_reasoning_effort=\"$EFFORT\"")
 peer_cmd=(env ${tmp_env[@]+"${tmp_env[@]}"} codex exec
+  --json
   ${model_args[@]+"${model_args[@]}"}
   "${profile[@]}"
   --skip-git-repo-check
   -C "$WORKDIR"
   -o "$result"
   -)
-peer_filter=()
+# The events go through lib/codex-stream.py: a readable log in the pane, and the token usage next to the result.
+peer_filter=(python3 -I "$(cd "$(dirname "$0")" && pwd -P)/../../lib/codex-stream.py" "$result" "${MODEL:-}")
 
 name=$(basename "$brief" .md)
 herdr_run_visible "codex · $mode · $name" "$brief"

@@ -395,6 +395,31 @@ class State(unittest.TestCase):
         self.refused("add", "1", "--title", "a", "--risk", "low", text="two or more digits")
 
 
+    def test_next_gives_the_first_free_call_id(self):
+        self.assertEqual(self.ok("next").strip(), "T01")
+        os.makedirs(os.path.join(self.run_dir, "briefs"), exist_ok=True)
+        open(os.path.join(self.run_dir, "briefs", "T07-review-reviewer-codex.md"), "w").close()
+        self.result("T03")
+        self.assertEqual(self.ok("next").strip(), "T08")
+        self.ok("call", "01", "T12", "impl")
+        self.assertEqual(self.ok("next").strip(), "T13")
+
+    def test_show_prints_the_status_summary_and_findings_only(self):
+        with open(os.path.join(self.run_dir, "results", "T04-review-reviewer-codex.md"), "w") as f:
+            f.write("# Result: COMPLETE\n\n## Summary\nfine\n\n## Findings\n### [F01] Low — a.py:1\nx\n\n"
+                    "## Verification\nlong text\n")
+        out = self.ok("show", "T04")
+        self.assertIn("# Result: COMPLETE", out)
+        self.assertIn("## Summary\nfine", out)
+        self.assertIn("[F01] Low", out)
+        self.assertNotIn("long text", out)
+        self.refused("show", "T05", text="0 results for T05")
+        self.refused("show", "x", text="not a call id")
+        results = os.path.join(self.run_dir, "results")
+        os.rename(results, results + "-real")
+        os.symlink(results + "-real", results)
+        self.refused("show", "T04", text="RUN/results is a symlink")
+
     def test_usage_sums_the_calls_per_agent_and_model(self):
         self.assertIn("no usage recorded", self.ok("usage"))
         records = {"T01-review-reviewer-claude": (["claude-opus-5-6"], 0.5), "T02-review-reviewer-claude":
@@ -424,6 +449,29 @@ class State(unittest.TestCase):
         res = sh(self.run_dir, sys.executable, STATE, os.path.join(self.tmp.name, "other"), "init", "--base",
                  self.base, "--kind", "plan", "--config", self.config)
         self.assertIn("--kind is feature, spec or analysis", res.stderr)
+
+
+class CodexStream(unittest.TestCase):
+    def test_saves_summed_usage_and_prints_messages(self):
+        events = [{"type": "thread.started"},
+                  {"type": "item.completed", "item": {"type": "agent_message", "text": "hello"}},
+                  {"type": "turn.completed", "usage": {"input_tokens": 1000, "cached_input_tokens": 800,
+                                                       "output_tokens": 20, "reasoning_output_tokens": 5}},
+                  {"type": "turn.completed", "usage": {"input_tokens": 500, "cached_input_tokens": 0,
+                                                       "output_tokens": 10}}]
+        with tempfile.TemporaryDirectory() as tmp:
+            result = os.path.join(tmp, "T01-review-reviewer-codex.md")
+            res = subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "lib", "codex-stream.py"), result,
+                                  "gpt-6-luna"], input="\n".join(json.dumps(e) for e in events),
+                                 capture_output=True, text=True)
+            usage = json.load(open(os.path.join(tmp, "T01-review-reviewer-codex.usage.json")))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("hello", res.stdout)
+        self.assertEqual((usage["total_input_tokens"], usage["input_tokens"], usage["cache_read_input_tokens"],
+                          usage["output_tokens"], usage["reasoning_output_tokens"], usage["turns"]),
+                         (1500, 700, 800, 30, 5, 2))
+        self.assertEqual(usage["models"], ["gpt-6-luna"])
+        self.assertIsNone(usage["cost_usd"])
 
 
 class ClaudeStream(unittest.TestCase):

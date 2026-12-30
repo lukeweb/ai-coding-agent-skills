@@ -41,7 +41,9 @@ accepted findings about the tests.
 - Tests are deterministic: no real network, clock or randomness without control, no order dependence. Use fakes or
   local test servers instead of real external systems; never attack or load real systems.
 - *Before* the code, tests for behaviour that does not exist yet must fail for that reason only (missing feature),
-  never because of a broken test; say which tests are expected to fail until the implementation.
+  never because of a broken test; say which tests are expected to fail until the implementation. A missing export
+  or file fails a test before its later expectations run: check those expectations against the spec and the present
+  code by reading, so a wrong one is not found only after the code exists.
 - *After* the code, a failing test is a finding, not something you fix in the code. Report the failing test, the
   criterion, the expected and actual result, and whether you think the code or the test is wrong; the lead decides.
 - Never weaken, skip or delete an existing test. If one seems wrong, report it.
@@ -55,8 +57,9 @@ accepted findings about the tests.
 - **Done** means your tests, the lint and the type check of the files you wrote exit 0 with the commands the brief
   names (else the project's own); before the code, only the expected failures of the missing feature remain. A failure
   caused by the code is a finding; one in your own test, lint or types is yours to fix before you return.
-- A brief may name several test types for one phase (the same entry does them): do each, and report coverage and
-  findings per type.
+- **Spend few tokens.** Run only your own test files and those the brief names, never the whole suite (the lead's
+  gate does that), with the runner's quiet or summary output (for example Jest `--silent`, pytest `-q`); read only
+  the failing part of the output. Read the files you need, not the project.
 - If the task is unclear or cannot be tested within its scope, stop and report it (`BLOCKED`, with the question).
 
 ## Types
@@ -114,7 +117,8 @@ instead of the value.
 - The sandbox blocks the network and writes outside the worktree and your call's own temporary folder: do not try to
   work around it; report a check you could not run. `TMPDIR` and the cache folders (`XDG_CACHE_HOME`,
   `YARN_CACHE_FOLDER`, `npm_config_cache`) already point to writable folders, so test runners and package managers
-  work without changes. A subagent has no such sandbox: keep to these limits yourself.
+  work without changes. For scratch work (a copy to check that a test can fail), use `$FACTORY_TMP`, never `/tmp`: it
+  is removed after the call. A subagent has no such sandbox: keep to these limits yourself.
 - Empty untracked files the `claude` sandbox puts in the worktree (`.bashrc`, `.gitconfig`, `.zshrc`, `.profile` and
   the like) are its placeholders: leave them, never edit them, and do not report them.
 - **Commands.** Nobody can approve a command during your call: a `claude` peer's command that would ask is denied,

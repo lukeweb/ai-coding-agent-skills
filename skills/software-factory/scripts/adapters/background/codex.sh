@@ -2,6 +2,7 @@
 # Background adapter for Codex CLI. Usage: codex.sh MODE BRIEF RESULT; WORKDIR is required.
 # MODEL (optional): CLI model id; empty = the CLI's own default, no model flag is passed.
 set -u
+set -o pipefail
 
 [ "$#" -eq 3 ] || { echo "usage: codex.sh MODE BRIEF RESULT" >&2; exit 2; }
 mode=$1
@@ -40,8 +41,8 @@ command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 3; 
 tmp_env=()
 tmp_arg=()
 if [ "$mode" = write ] && [ -n "${PEER_TMP:-}" ]; then
-  tmp_env=(TMPDIR="$PEER_TMP" XDG_CACHE_HOME="$PEER_TMP/cache" YARN_CACHE_FOLDER="$PEER_TMP/yarn"
-    npm_config_cache="$PEER_TMP/npm")
+  tmp_env=(FACTORY_TMP="$PEER_TMP" TMPDIR="$PEER_TMP" XDG_CACHE_HOME="$PEER_TMP/cache"
+    YARN_CACHE_FOLDER="$PEER_TMP/yarn" npm_config_cache="$PEER_TMP/npm")
   tmp_arg=("$PEER_TMP")
 fi
 profile=()
@@ -49,10 +50,14 @@ while IFS= read -r line; do profile+=(-c "$line"); done < <(python3 -I "$(cd "$(
 [ "${#profile[@]}" -eq 4 ] || { echo "cannot build the Codex permission profile" >&2; exit 3; }
 model_args=()
 [ -z "${MODEL:-}" ] || model_args=(-m "$MODEL")
-exec env ${tmp_env[@]+"${tmp_env[@]}"} codex exec \
+[ -z "${EFFORT:-}" ] || model_args+=(-c "model_reasoning_effort=\"$EFFORT\"")
+# --json: the events go through lib/codex-stream.py, which saves the call's token usage next to the result.
+lib_dir="$(cd "$(dirname "$0")" && pwd -P)/../../lib"
+env ${tmp_env[@]+"${tmp_env[@]}"} codex exec \
+  --json \
   ${model_args[@]+"${model_args[@]}"} \
   "${profile[@]}" \
   --skip-git-repo-check \
   -C "$WORKDIR" \
   -o "$result" \
-  - < "$brief"
+  - < "$brief" | python3 -I "$lib_dir/codex-stream.py" "$result" "${MODEL:-}"

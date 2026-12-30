@@ -39,7 +39,10 @@ file; the skill does not use other skills' configuration.
 
 ## Roles
 
-A role entry is `{ agent: NAME, model: SHORT_NAME, subagent: false }`; `model` and `subagent` are optional. The lead
+A role entry is `{ agent: NAME, model: SHORT_NAME, subagent: false, effort: LEVEL }`; `model`, `subagent` and
+`effort` are optional. `effort` (`low`, `medium`, `high`, `xhigh`, `max`; `codex` and `claude` only, not the lead) sets
+the reasoning effort: `codex exec -c model_reasoning_effort=…`, `claude --effort …`; empty keeps the CLI's default.
+Lower effort spends fewer tokens per call, useful for routine reviews and corrections. The lead
 is the agent running the skill; it never takes another role's entry (it does the architect's work only when no
 architect is used). Every other entry is a separate agent on its own model, even with the lead's agent and model:
 
@@ -133,6 +136,13 @@ claude:
 `agents.<name>.models` lists the models that agent's subscription includes, by short name. The table of short names
 and CLI ids is `MODELS` in `scripts/factory_config.py`; a name not in it is invalid. To allow another model, add a row
 there.
+
+Codex on a ChatGPT plan (the free tier included) accepts only the models `codex debug models` lists as visible; at
+the time of writing `luna-6` (`gpt-6-luna`, the default) and `luna-5.6` (`gpt-5.6-luna`, legacy); others are refused
+("not supported when using Codex with a ChatGPT account"). Codex's strength in the factory is focused code review and
+general and regression tests at low cost per call; give it `effort: low` for corrections and fix reviews, `medium` for
+reviews and tests. Claude's: Opus for security reviews and hard implementation, Sonnet for normal implementation, e2e
+and security tests, Haiku for small fixes and the cleanup subagent.
 
 `model` empty (a missing key, a bare `model:`, `~` or `""`) passes no model, and the CLI uses its own default. Use it
 to avoid extra cost, for example on a free plan. An agent with `models: []` always runs on its CLI's default.

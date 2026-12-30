@@ -116,7 +116,8 @@ needed, report it. If a secret appears anyway, write `[secret]` instead of the v
 - The sandbox blocks the network and writes outside the worktree and your call's own temporary folder: do not try to
   work around it; report a check you could not run. `TMPDIR` and the cache folders (`XDG_CACHE_HOME`,
   `YARN_CACHE_FOLDER`, `npm_config_cache`) already point to writable folders, so test runners and package managers
-  work without changes. A subagent has no such sandbox: keep to these limits yourself.
+  work without changes. For scratch work (a copy to check that a test can fail), use `$FACTORY_TMP`, never `/tmp`: it
+  is removed after the call. A subagent has no such sandbox: keep to these limits yourself.
 - Empty untracked files the `claude` sandbox puts in the worktree (`.bashrc`, `.gitconfig`, `.zshrc`, `.profile` and
   the like) are its placeholders: leave them, never edit them, and do not report them.
 - **Commands.** Nobody can approve a command during your call: a `claude` peer's command that would ask is denied,

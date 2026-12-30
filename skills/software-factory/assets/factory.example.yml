@@ -42,10 +42,14 @@ agents:
     # Runs with a permission profile: read = workspace read-only; write = only
     # the workspace (an isolated Git worktree) is writable. Secret files,
     # agent credentials and /proc are denied.
-    # No models listed: every codex role uses the CLI's default model.
+    # A ChatGPT plan (free tier included) accepts only the models
+    # `codex debug models` lists as visible: luna-6 (gpt-6-luna, the default)
+    # and luna-5.6 (gpt-5.6-luna, legacy). models: [] = the CLI's default.
     sandbox_enforced: true
-    models: []
+    models: [luna-6]
     strengths: [implementation, tests, debugging, review]
+    model_strengths:
+      luna-6: [focused code review, general and regression tests, small fixes]
   antigravity:
     # Antigravity CLI (agy), read-only peer. Before setting sandbox_enforced: true:
     #   1. Log in once interactively: run `agy`.
@@ -122,8 +126,10 @@ roles:
   # named model (an empty model is the CLI default and may be the same).
   # review_routing sets how many entries review a task (one by default); the
   # lead merges findings. To save Claude usage, list codex first or only.
+  # effort (codex and claude: low | medium | high | xhigh | max) sets the
+  # reasoning effort; lower spends fewer tokens per call.
   reviewer:
-    - { agent: codex } # empty model = CLI default; reviews claude's code
+    - { agent: codex, model: luna-6, effort: medium } # reviews claude's code
     - { agent: claude, model: sonnet-5.6 } # codex's tests, claude opus-5.6 code
   # ...or split by type; each type is one entry or a list. code is required;
   # design reviews the architect's (or the lead's) designs and specs, in up
@@ -136,7 +142,8 @@ roles:
   #   design:   { agent: codex }
   #   ui:       { agent: openrouter-reviewer, model: google/gemini-2.5-pro }
   #   ux:       { agent: codex }
-  #   security: { agent: codex }
+  #   security: { agent: claude, model: opus-5.6 } # found what codex missed
+  # Each kind the lead chooses for a task is its own call.
 
   # Optional in simple, required in advanced. Tests each task from outside,
   # before and after the code, each call a separate instance; the lead prefers
@@ -146,10 +153,11 @@ roles:
   #   - { agent: codex }
   # ...or split by type; general is required and takes every type without
   # its own entries; security runs on security_paths, e2e on ui_paths:
+  # After the code, testers run only for a high-risk task or a gap.
   tester:
-    general: { agent: codex } # another agent than both claude implementers
-  #   regression:  { agent: codex }
-  #   security:    { agent: codex }
+    general: { agent: codex, model: luna-6, effort: medium } # not a claude implementer
+  #   regression:  { agent: codex, model: luna-6, effort: low }
+  #   security:    { agent: claude, model: sonnet-5.6 }
   #   performance: { agent: codex }
   #   e2e:         { agent: codex }
   # Reviewers and testers also take subagent: true.

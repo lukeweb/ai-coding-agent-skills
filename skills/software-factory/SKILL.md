@@ -73,6 +73,9 @@ Agents exchange work only through self-contained brief and result files, via `sc
   code reviewer per task, and one peer call at a time (`limits.parallel_tasks`). More only when the user asks; the
   lead may suggest it. Every gate message gives the call plan for the next phase and the usage so far (`claude` calls
   report tokens and cost: `factory_state.py RUN usage`). Each brief starts with the run's shared `context.md`.
+- Dedicated calls: each review kind and each test type the lead chooses for a task (UI and UX only when `ui_paths`
+  change, security only for `security_paths` or security requirements) is its own call with its own brief. Testers
+  work after the code only for a high-risk task or a gap.
 - The lead runs tests, lint and build through the gate (`scripts/gate.py`): the configured `checks` on one commit
   (none configured fails), failing on changes to `protected_paths`; only real exit codes count. No tester or reviewer
   sees a commit that failed the gate. Task stages are recorded only through `scripts/factory_state.py`, which refuses
@@ -95,9 +98,10 @@ Agents exchange work only through self-contained brief and result files, via `sc
 ## Stages
 
 Feature run: intake → idea check (**user decides**) → spec (**user approves**) → design and design review rounds → tests
-before the code (testers, if configured) → build (the implementer runs the tests) → gate → tests after the code → review
-(as many reviewers as the task's risk asks for) → fix (at most `limits.fix_rounds`, then the user decides) → base check,
-gate and final review → final approval (**user**) → deliver (a commit, or a pull request with `delivery: pr`).
+before the code (testers, if configured) → build (the implementer runs the tests) → gate → tests after the code (high
+risk or a gap) → review (one dedicated call per kind the task needs; as many reviewers as the task's risk asks for) →
+fix (at most `limits.fix_rounds`, then the user decides) → base check, gate and final review → final approval (**user**)
+→ deliver (a commit, or a pull request with `delivery: pr`).
 
 Spec run (a proposal, no code): intake → idea check (**user decides**) → spec and design with review rounds (one
 call reviews both) → spec approved (**user**) → final approval (**user**) → commit the specs.

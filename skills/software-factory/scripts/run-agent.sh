@@ -3,7 +3,8 @@
 # WORKDIR is required for write mode; read mode defaults to the current directory.
 # TRANSPORT selects the adapter set: scripts/adapters/background/ (peer runs in the background) or
 # scripts/adapters/herdr/ (peer runs in a new Herdr pane next to the lead). MODEL is optional; empty
-# means the agent CLI uses its own default model. Resolve both from factory.yml with factory_config.py.
+# means the agent CLI uses its own default model. EFFORT=low|medium|high|xhigh|max is optional (codex and claude: the
+# reasoning effort). Resolve them from factory.yml with factory_config.py.
 # External agents (an API provider such as OpenRouter) also need ENGINE=codex|api, PROVIDER, BASE_URL and a
 # MODEL; WIRE_API=responses|chat is optional (engine codex). Their key is read only from
 # <project>/.agent-workflow/factory.secrets.yml, never from the environment.
@@ -101,6 +102,14 @@ case "${TRANSPORT:-}" in
 esac
 case "${MODEL:-}" in
   *[!A-Za-z0-9._:/-]*) fail "MODEL may contain only letters, digits and . _ : / -" 2 ;;
+esac
+case "${EFFORT:-}" in
+  ''|low|medium|high|xhigh|max) ;;
+  *) fail "EFFORT must be low, medium, high, xhigh or max" 2 ;;
+esac
+case "$agent:${EFFORT:-}" in
+  codex:*|claude:*|*:) ;;
+  *) fail "EFFORT applies only to codex and claude" 2 ;;
 esac
 engine=${ENGINE:-cli}
 case "$engine" in
@@ -314,6 +323,7 @@ env -i \
   TERM="${TERM:-dumb}" \
   WORKDIR="$WORKDIR" \
   MODEL="${MODEL:-}" \
+  EFFORT="${EFFORT:-}" \
   PROVIDER="${PROVIDER:-}" \
   BASE_URL="${BASE_URL:-}" \
   WIRE_API="${WIRE_API:-}" \
@@ -351,16 +361,21 @@ if [ "$status" -ne 0 ]; then
 fi
 [ -z "$result_secret" ] || fail "$agent $result_secret"
 
-# The usage the adapter saved (claude only so far), also after an invalid result.
+# The usage the adapter saved (claude and codex), also after an invalid result.
 show_usage() {
   if [ -f "$usage_abs" ] && [ ! -L "$usage_abs" ]; then
     python3 -I -c '
 import json, sys
 u = json.load(open(sys.argv[1]))
 cost = u.get("cost_usd")
-print("usage: input %d, output %d, cache write %d (5m %d, 1h %d), cache read %d, cost %s" % (
-    u["input_tokens"], u["output_tokens"], u["cache_creation_input_tokens"], u["ephemeral_5m_input_tokens"],
-    u["ephemeral_1h_input_tokens"], u["cache_read_input_tokens"], "n/a" if cost is None else "$%.4f" % cost))
+if "total_input_tokens" in u:  # codex: tokens only
+    print("usage: input %d (cached %d), output %d (reasoning %d), turns %s" % (
+        u["total_input_tokens"], u["cache_read_input_tokens"], u["output_tokens"], u["reasoning_output_tokens"],
+        u.get("turns")))
+else:
+    print("usage: input %d, output %d, cache write %d (5m %d, 1h %d), cache read %d, cost %s" % (
+        u["input_tokens"], u["output_tokens"], u["cache_creation_input_tokens"], u["ephemeral_5m_input_tokens"],
+        u["ephemeral_1h_input_tokens"], u["cache_read_input_tokens"], "n/a" if cost is None else "$%.4f" % cost))
 if u.get("denied"):
     print("denied: %d command(s) denied (nobody can approve during a call; see the result)" % u["denied"])
 ' "$usage_abs" 2>/dev/null || echo "usage: unreadable usage file $usage_abs"

@@ -70,6 +70,21 @@ class Valid(unittest.TestCase):
         cfg = config(roles__reviewer={"agent": "antigravity", "model": "hydrogen-high"})
         self.assertEqual(cfg.resolve("reviewer", 1)[:4], ("antigravity", "gemini-4-hydrogen-high", False, "background"))
 
+    def test_effort_per_entry(self):
+        cfg = config(roles__reviewer={"agent": "codex", "effort": "low"})
+        self.assertEqual(cfg.errors, [])
+        self.assertEqual(cfg.resolve("reviewer", 1)[5]["effort"], "low")
+        self.assertEqual(config().resolve("reviewer", 1)[5]["effort"], "")
+        bad = config(roles__reviewer={"agent": "codex", "effort": "huge"})
+        self.assertTrue(any("effort must be one of" in e for e in bad.errors), bad.errors)
+        bad = config(roles__reviewer={"agent": "antigravity", "model": "hydrogen-high", "effort": "low"})
+        self.assertTrue(any("effort applies only to the codex and claude CLIs" in e for e in bad.errors), bad.errors)
+
+    def test_codex_short_model_names(self):
+        cfg = config(agents__codex__models=["luna-6"], roles__reviewer={"agent": "codex", "model": "luna-6"})
+        self.assertEqual(cfg.errors, [])
+        self.assertEqual(cfg.resolve("reviewer", 1)[1], "gpt-6-luna")
+
     def test_lists_and_split_reviewer(self):
         cfg = config(roles__reviewer={
             "code": [{"agent": "codex"}, {"agent": "antigravity", "model": "hydrogen-high"}],
@@ -124,7 +139,8 @@ class External(unittest.TestCase):
         agent, model, _, transport, timeout, extra = cfg.resolve("reviewer", 1)
         self.assertEqual((agent, model), ("ext", "qwen/qwen3-coder"))
         self.assertEqual(extra, {"engine": "codex", "provider": "openrouter",
-                                 "base_url": "https://openrouter.ai/api/v1", "wire_api": "responses"})
+                                 "base_url": "https://openrouter.ai/api/v1", "wire_api": "responses",
+                                 "effort": ""})
 
     def test_external_codex_can_implement_but_api_cannot(self):
         cfg = config(agents__ext=dict(EXTERNAL), roles__implementer={"agent": "ext", "model": "qwen/qwen3-coder"})

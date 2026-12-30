@@ -37,8 +37,11 @@ MODELS = {
         "sonnet-5.5": "claude-sonnet-5-5",
         "haiku-5.5": "claude-haiku-5-5",
     },
-    # codex: none; the user's Codex plan uses the CLI's default model.
-    "codex": {},
+    # codex: the models `codex debug models` lists for a ChatGPT plan (free tier included); empty = the CLI default.
+    "codex": {
+        "luna-6": "gpt-6-luna",
+        "luna-5.6": "gpt-5.6-luna",
+    },
     "antigravity": {
         "helium-low": "gemini-helium-low",
         "helium-medium": "gemini-helium-medium",
@@ -55,6 +58,9 @@ WRITE_CAPABLE = {"codex", "claude"}
 # Programs the Claude sandbox needs on Linux; without them a claude write call refuses to start.
 CLAUDE_SANDBOX_LINUX = ("bwrap", "socat")
 ROLES_WITH_SUBAGENT = {"architect", "implementer", "reviewer", "tester"}
+# Reasoning effort per role entry: `codex exec -c model_reasoning_effort=E`, `claude --effort E`.
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+EFFORT_AGENTS = {"codex", "claude"}
 MODEL_ID = re.compile(r"[A-Za-z0-9._:/-]+")
 PROVIDER = re.compile(r"[a-z0-9-]+")
 BASE_URL = re.compile(r"(https://[A-Za-z0-9.-]+|http://(127\.0\.0\.1|localhost))(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?")
@@ -99,6 +105,7 @@ class Config:
             return
         self.entries = {}  # role key -> list of (agent, short model or None)
         self.subagent = {}  # role key -> list of bools, aligned with entries: True = the lead's own subagent
+        self.effort = {}  # role key -> list of effort levels or None, aligned with entries
         self._check()
 
     def err(self, msg):
@@ -357,14 +364,15 @@ class Config:
             return []
         if not items:
             self.err(f"roles.{key} is an empty list")
-        out, modes = [], []
+        out, modes, efforts = [], [], []
         self.subagent[key] = modes
+        self.effort[key] = efforts
         for i, item in enumerate(items, 1):
             where = f"roles.{key}" + (f"[{i}]" if isinstance(value, list) else "")
             if not isinstance(item, dict) or "agent" not in item:
                 self.err(f"{where} must be a mapping with an agent")
                 continue
-            for extra in sorted(set(item) - {"agent", "model", "subagent"}):
+            for extra in sorted(set(item) - {"agent", "model", "subagent", "effort"}):
                 self.warnings.append(f"unknown key {where}.{extra}")
             agent, model, sub = item["agent"], item.get("model"), item.get("subagent", False)
             if model == "":
@@ -387,8 +395,20 @@ class Config:
             elif sub and key.split(".")[0] not in ROLES_WITH_SUBAGENT:
                 self.err(f"{where}: subagent applies only to architect, implementer, reviewer and tester")
                 sub = False
+            effort = item.get("effort")
+            if effort is not None:
+                if effort not in EFFORTS:
+                    self.err(f"{where}: effort must be one of {', '.join(EFFORTS)}")
+                    effort = None
+                elif agent not in EFFORT_AGENTS or (agent in self.agents and self.agents[agent]["engine"] != "cli"):
+                    self.err(f"{where}: effort applies only to the codex and claude CLIs")
+                    effort = None
+                elif key == "lead":
+                    self.err(f"{where}: effort does not apply to the lead (set it in your own session)")
+                    effort = None
             out.append((agent, model))
             modes.append(sub)
+            efforts.append(effort)
         if len(set(zip(out, modes))) < len(out):
             self.warnings.append(f"roles.{key} lists the same entry twice")
         return out
@@ -586,6 +606,7 @@ class Config:
             raise KeyError(f"role {key} has {len(entries)} entr{'y' if len(entries) == 1 else 'ies'}")
         agent, model = entries[n - 1]
         sub = self.subagent[key][n - 1]
+        effort = self.effort.get(key, [None] * len(entries))[n - 1] or ""
         info = self.agents[agent]
         if info["engine"] == "cli":
             model_id = MODELS[agent][model] if model else ""
@@ -595,6 +616,7 @@ class Config:
             extra = {k: info[k] for k in ("engine", "provider", "base_url", "wire_api")}
             if info["engine"] == "api":
                 extra["wire_api"] = ""
+        extra["effort"] = effort
         return agent, model_id, sub, self.transport, self.limits["peer_timeout_seconds"], extra
 
 
@@ -666,7 +688,9 @@ def main(argv):
         for key, entries in cfg.entries.items():
             for i, ((agent, model), sub) in enumerate(zip(entries, cfg.subagent.get(key, [False])), 1):
                 kind = "lead" if key == "lead" else "subagent" if sub else "cli"
-                print(f"  {key} {i}: {agent} {model or '(CLI default)'} ({kind})")
+                effort = (cfg.effort.get(key) or [None] * i)[i - 1]
+                print(f"  {key} {i}: {agent} {model or '(CLI default)'} ({kind})"
+                      + (f" effort={effort}" if effort else ""))
         return 0
     try:
         agent, model, sub, transport, timeout, extra = cfg.resolve(argv[2], n)

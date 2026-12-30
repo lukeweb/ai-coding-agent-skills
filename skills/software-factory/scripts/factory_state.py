@@ -19,7 +19,9 @@ Usage (RUN is the run folder, .agent-workflow/runs/RUN_ID):
   factory_state.py RUN wait --for TEXT | RUN resume
   factory_state.py RUN status [--html FILE]         every task, its stage and the next step; FILE: a read-only page
   factory_state.py RUN usage                        tokens and cost of the run's calls, per agent and model, from the
-                                                    RESULT.usage.json files the adapters write (claude only)
+                                                    RESULT.usage.json files the adapters write (claude and codex)
+  factory_state.py RUN next                         the next free call id (TNN), after every brief, result and call
+  factory_state.py RUN show TNN                     a result's status line, Summary and Findings only
 
 TASK is a task id (`01`, `02`…); TNN a call id from the handoff protocol. Stages of a task:
 
@@ -65,7 +67,8 @@ NEXT = {
     "accepted": "run gate.py on the task's commit, then `gate`",
     "gate-failed": "a fix task for the author (register a fix call), or reject and give the task again",
     "gated": "apply the range to the primary tree, run the checks, then `apply`",
-    "applied": "testers' after phase and the reviews (register each call); then `reviewed`",
+    "applied": "the reviews, one call per kind (and testers' after phase only for high risk or a recorded gap); "
+               "register each call; then `reviewed`",
     "reviewed": "decide on the findings: `done`, or a fix call and `accept` it as a fix",
     "done": "nothing",
     "dropped": "nothing",
@@ -324,7 +327,7 @@ def cmd_apply(run, state, task):
     t["stage"] = "applied"
     t["pending"] = []
     log(t, "applied")
-    return f"task {task}: applied; now the testers' after phase and the reviews"
+    return f"task {task}: applied; now the reviews (testers' after phase only for high risk or a gap)"
 
 
 def cmd_reviewed(run, state, task):
@@ -425,10 +428,47 @@ def usage_rows(run):
     return totals
 
 
+def cmd_next(run):
+    used = [0]
+    for sub in ("briefs", "results"):
+        folder = os.path.join(run.folder, sub)
+        for name in os.listdir(folder) if os.path.isdir(folder) else []:
+            m = re.match(r"T(\d+)-", name)
+            if m:
+                used.append(int(m.group(1)))
+    if os.path.exists(os.path.join(run.folder, "state.json")):
+        for task in run.load().get("tasks", {}).values():
+            used += [int(c[1:]) for c in task.get("calls", {}) if re.fullmatch(r"T\d+", c)]
+    return f"T{max(used) + 1:02d}"
+
+
+SHOWN = ("## Summary", "## Findings")
+
+
+def cmd_show(run, call):
+    need(re.fullmatch(r"T\d+", call), f"{call} is not a call id (TNN)")
+    folder = os.path.join(run.folder, "results")
+    need(not os.path.islink(folder), "RUN/results is a symlink")
+    names = [n for n in (os.listdir(folder) if os.path.isdir(folder) else [])
+             if n.startswith(call + "-") and n.endswith(".md")]
+    need(len(names) == 1, f"{len(names)} results for {call}")
+    path = os.path.join(folder, names[0])
+    need(not os.path.islink(path), f"{names[0]} is a symlink")
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    out, keep = [names[0], lines[0] if lines else "(empty)"], False
+    for line in lines[1:]:
+        if line.startswith("## "):
+            keep = line.strip() in SHOWN
+        if keep:
+            out.append(line)
+    return "\n".join(out)
+
+
 def cmd_usage(run):
     totals = usage_rows(run)
     if not totals:
-        return "no usage recorded (only claude calls report it)"
+        return "no usage recorded (claude and codex calls report it)"
     lines, cost = [], 0.0
     for (agent, model), r in sorted(totals.items()):
         cost += r["cost_usd"]
@@ -496,7 +536,8 @@ def main(argv):
         print(f"factory_state: {e}", file=sys.stderr)
         return 2
     arity = {"init": 0, "add": 1, "call": 3, "accept": 2, "reject": 2, "gate": 2, "apply": 1, "reviewed": 1,
-             "done": 1, "feedback": 2, "drop": 1, "wait": 0, "resume": 0, "status": 0, "usage": 0}
+             "done": 1, "feedback": 2, "drop": 1, "wait": 0, "resume": 0, "status": 0, "usage": 0, "next": 0,
+             "show": 1}
     if cmd not in arity or len(pos) != arity[cmd]:
         print(__doc__.strip(), file=sys.stderr)
         return 2
@@ -506,6 +547,12 @@ def main(argv):
             return 0
         if cmd == "usage":
             print(cmd_usage(run))
+            return 0
+        if cmd == "next":
+            print(cmd_next(run))
+            return 0
+        if cmd == "show":
+            print(cmd_show(run, pos[0]))
             return 0
         state = run.load()
         if cmd == "status":

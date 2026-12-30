@@ -16,15 +16,16 @@ tests, code reviews and delivery. Read this file only then; spec and analysis ru
    worktrees), tell the user to exclude that folder in the tool's config.
 2. **Tasks.** Own the task list and order. Each task holds: the task and its acceptance criteria, the requirements it
    covers, files in scope (including the supporting files it needs: tests, shared helpers, config, `.env.example`, docs,
-   changelog, migrations), out of scope, the `protected_paths` (and any of them the task may change), constraints, base
-   commit, and tests that must pass. Give each task to one implementer entry (*Assigning tasks*) and append
-   `references/roles/implementer.md` to its `impl` or `fix` brief without reading it. A worktree has no uncommitted
-   spec, so the brief carries the text of the requirements and acceptance criteria the task covers, not a path to the
-   spec. A worktree sees committed files only: prepare it as in *Worktrees for dependent tasks*. Register each task with
-   its risk (`roles/lead.md`, *Run state*: `add TASK --title --risk`, the rating from *Assigning tasks*). Parallel tasks
-   only in `advanced` (`roles/lead.md`, *Calling a peer*: `limits.parallel_tasks`); a task whose peers start a dev
-   server gets its own port, `dev_ports.base + dev_ports.step × task number` (the next ports for its reviewers and
-   testers), named in the brief. With testers configured, run them around each task (*Testing*).
+   changelog, migrations; a task that changes an exported name has every file that uses it in scope, tests included:
+   search for them before the brief), out of scope, the `protected_paths` (and any of them the task may change),
+   constraints, base commit, and tests that must pass. Give each task to one implementer entry (*Assigning tasks*) and
+   append `references/roles/implementer.md` to its `impl` or `fix` brief without reading it. A worktree has no
+   uncommitted spec, so the brief carries the text of the requirements and acceptance criteria the task covers, not a
+   path to the spec. A worktree sees committed files only: prepare it as in *Worktrees for dependent tasks*. Register
+   each task with its risk (`roles/lead.md`, *Run state*: `add TASK --title --risk`, the rating from *Assigning tasks*).
+   Parallel tasks only in `advanced` (`roles/lead.md`, *Calling a peer*: `limits.parallel_tasks`); a task whose peers
+   start a dev server gets its own port, `dev_ports.base + dev_ports.step × task number` (the next ports for its
+   reviewers and testers), named in the brief. With testers configured, run them around each task (*Testing*).
 3. **Results.**
    - A `write` result: peers never commit, so read its work with `git -C WORKTREE status --porcelain` and `git -C
      WORKTREE diff` plus every untracked file it lists (never a secret file: one there is a finding; empty dotfiles such
@@ -145,11 +146,11 @@ the reason in `state.md`:
 | `performance` | the spec has performance criteria, or the task fixes an analysis `P` item |
 | `e2e` | the change touches `ui_paths`, or the spec describes user flows the task changes |
 
-Types that resolve to the same entry share one call per phase: one brief names each type with its criteria, and the
-tester reports per type. Resolve each type with `factory_config.py resolve tester.TYPE [N]`; prefer an entry of another
-agent or model than the task's implementer (`roles/lead.md`, *Reviews*, *Eligible*). Append `references/roles/tester.md`
-to every `test` brief without reading it, and name the type, the phase, the criteria with IDs, the files in scope
-(shared fixtures included only when the tester may change them) and, after the code, which tests the implementer wrote.
+Each type is its own dedicated call with its own brief, also when one entry does several types. Resolve each type with
+`factory_config.py resolve tester.TYPE [N]`; prefer an entry of another agent or model than the task's implementer
+(`roles/lead.md`, *Reviews*, *Eligible*). Append `references/roles/tester.md` to every `test` brief without reading it,
+and name the type, the phase, the criteria with IDs, the files in scope (shared fixtures included only when the tester
+may change them) and, after the code, which tests the implementer wrote.
 
 1. **Before the code.** For each chosen type, a `test` brief (phase *before*, call kind `test`) on a worktree from the
    base commit: general and e2e tests from the spec, regression characterisation tests, security negative tests, the
@@ -159,10 +160,12 @@ to every `test` brief without reading it, and name the type, the phase, the crit
    failing only when it fails because the feature is missing. When the implementer reports a before-test as wrong, check
    it; if it is wrong, its tester fixes it in a `fix` call (the implementer never changes it). When the implementation
    is accepted, apply the before-tests' range first, then the implementation's.
-2. **After the code.** Once the implementation is accepted, a second `test` brief (phase *after*) per type, on a
-   worktree seeded with the change and the earlier tests (one seed commit); its result range is the after-tests only,
-   applied like any result. A failure is a finding: a fix task for the implementer (code wrong) or the tester (test
-   wrong).
+2. **After the code**, only when needed: for a high-risk task, or when the before-tests, a review or the gate leave a
+   gap (a criterion no test checks, behaviour the code added that the spec covers); record which and why in
+   `state.md`. Otherwise the gate's run of the before-tests and the implementer's tests is the after-code check. A
+   needed type gets a second `test` brief (phase *after*) on a worktree seeded with the change and the earlier tests
+   (one seed commit); its result range is the after-tests only, applied like any result. A failure is a finding: a fix
+   task for the implementer (code wrong) or the tester (test wrong).
 3. **Results.** `PARTIAL`, `BLOCKED`, `not run` and flaky mean missing coverage, never a pass: record it, and run the
    command yourself where the tester could not (an e2e suite that needs a browser or a running service), or report it
    as untested. A type the tester reports as not applicable needs your acceptance with a reason. Re-run every test the

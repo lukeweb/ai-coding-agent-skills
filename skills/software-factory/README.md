@@ -18,8 +18,9 @@ This file is for people setting the skill up. The agent's instructions are in [`
 
 ```text
 idea check (you decide) → spec (you approve) → design + design review (up to 3 rounds)
-  → tests before the code → build (the implementer runs the tests) → gate (checks + protected files) → tests after the code
-  → reviews, reading the code only (more for riskier tasks) → fixes (then you decide) → base check, gate, final review
+  → tests before the code → build (the implementer runs the tests) → gate (checks + protected files)
+  → tests after the code (high risk or a gap) → reviews, reading the code only, one call per kind the task needs
+  → fixes (then you decide) → base check, gate, final review
   → final approval (you) → commit or pull request (push only with your separate approval) → cleanup
 ```
 
@@ -46,6 +47,11 @@ One instance runs by default: one architect, one implementer per task, one code 
 at a time. Listing several entries under a role gives the lead choices, not more calls. The lead may suggest more (a
 second reviewer for a risky task, drafts by two architects) in the call plan it shows at each gate; it runs them only
 when you agree.
+
+Each review kind and each test type is a dedicated call with its own brief. The lead decides per task which it needs:
+a code review always, UI and UX reviews and e2e tests only when the change touches `ui_paths`, security reviews and
+tests only for `security_paths` or security requirements. Testers run after the code only for a high-risk task or when
+a gap shows; otherwise the gate's run of the before-tests is the check.
 
 The run's worktrees and their branches are removed after delivery by a small subagent (Haiku when the lead is
 Claude). The run's own branch stays until you merge it; at the start of a later run the lead offers to delete the
@@ -340,6 +346,7 @@ Needs `.agent-workflow/factory.secrets.yml` with `providers.openrouter.api_key` 
 | `project` | – | purpose, kinds of users, security hot spots, design-system paths: given to reviewers and testers |
 | `dev_ports` | `base: 5100, step: 10` | dev server port per parallel task |
 | `peer_skills` | – | per role, files appended to its briefs (for example an installed testing skill's `SKILL.md`) |
+| `effort` on a role entry | the CLI's default | `low` to `max` for `codex` and `claude` entries: lower spends fewer tokens per call |
 | `roles.reviewer.ux` | – | a separate UX review (flows, states, copy) next to the UI review (visual consistency) |
 | `spec` | `auto` | spec format: the project's own, else OpenSpec if installed, else the lead asks; or `openspec`, `builtin`, `project` |
 | `spec_dir` | `docs/specs` | where built-in template specs go |
@@ -356,9 +363,15 @@ the top of every brief. To spend less of your Claude plan, make `codex` the firs
 `reviewer.design` when split), and consider `sonnet-5.6` as the architect for small changes. A long lead session costs
 more on every step: when the lead suggests it at a gate, start a new session and say "resume run RUN".
 
-Every `claude` call saves the tokens and cost its CLI reports next to its result; the runner prints them after the
-call, the lead shows the total at each gate, and `factory_state.py RUN usage` lists them per agent and model. The
-figures are at API prices, an estimate of what a call takes from a plan's limit. Codex calls report no usage.
+On a free or small Codex plan, testers spend most of it: in one run they took about 3.2M of 3.6M Codex input tokens,
+mostly the same context re-sent on every turn. The factory keeps that down: testers run after the code only for a
+high-risk task or a gap, they run only their own test files with quiet output, and each entry can take a lower
+`effort` (`effort: low` for corrections and fix reviews). A ChatGPT plan's Codex accepts only the models `codex debug
+models` lists (`luna-6`, `luna-5.6` at the time of writing).
+
+Every `claude` and `codex` call saves the tokens its CLI reports next to its result (`claude` also the cost); the
+runner prints them after the call, the lead shows the total at each gate, and `factory_state.py RUN usage` lists them
+per agent and model. Claude figures are at API prices, an estimate of what a call takes from a plan's limit.
 
 ## Starting a run
 
@@ -385,7 +398,7 @@ Everything a run does is recorded in its folder:
 ├── decisions.md    every accepted and rejected result and finding, with reasons
 ├── gates/          baseline.md, 01-r0.md, 01-r1.md, final.md: checks and protected files per commit
 ├── briefs/         T01-impl-implementer-claude.md, T02-review-reviewer-codex.md, ...
-├── results/        the same names: each peer's answer, and T01-….usage.json for claude calls
+├── results/        the same names: each peer's answer, and T01-….usage.json for claude and codex calls
 ├── context.md      what every brief starts with: purpose, structure, key files, decisions
 └── feedback-01-1.md  your answer after a task's fix-round limit
 ```
@@ -430,7 +443,7 @@ run.
 | [`assets/factory.secrets.example.yml`](assets/factory.secrets.example.yml) | the template for API keys |
 | `scripts/factory_config.py` | `validate` and `resolve ROLE [N]` |
 | `scripts/gate.py` | runs the checks on one commit and fails on protected paths |
-| `scripts/factory_state.py` | the run's task stages and who made each call; refuses skipped steps; `status --html`; `usage` |
+| `scripts/factory_state.py` | the run's task stages and who made each call; refuses skipped steps; `status --html`; `usage`; `next` call id; `show` a result's key sections |
 | `scripts/check_agents.py` | one real call per peer entry: login, result format, write boundary |
 | `scripts/run-agent.sh`, `scripts/adapters/`, `scripts/lib/` | the runner, the agent adapters and the secret checks |
 | `scripts/test_*.py` | tests: `python3 -m unittest discover -s scripts -p 'test_*.py'` |

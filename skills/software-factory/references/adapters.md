@@ -33,7 +33,8 @@ Both Claude adapters set `FORCE_PROMPT_CACHING_5M=1`: a peer lives minutes, so t
 input price to write) replaces the default 1-hour one (2×). They read Claude's JSON output through
 `scripts/lib/claude-stream.py`, which saves the answer as the result and the call's token usage and cost as
 `RESULT.usage.json` (with the number of denied commands); the runner prints them after the call, also after an
-invalid result. Codex does not report usage in the mode its adapters use.
+invalid result. The Codex adapters run `codex exec --json` through `scripts/lib/codex-stream.py`, which prints a
+readable log and saves the summed `turn.completed` tokens (input, cached, output, reasoning; no cost) the same way.
 
 A subagent (`subagent: true`) does not go through the runner or an adapter: the lead's tool starts it, with the
 lead's permissions (`roles/lead.md`, *Running a subagent*).

@@ -51,7 +51,8 @@ settings_args=(claude-settings)
 tmp_env=()
 tmp_arg=()
 if [ "$mode" = write ] && [ -n "${PEER_TMP:-}" ]; then
-  tmp_env=(XDG_CACHE_HOME="$PEER_TMP/cache" YARN_CACHE_FOLDER="$PEER_TMP/yarn" npm_config_cache="$PEER_TMP/npm")
+  tmp_env=(FACTORY_TMP="$PEER_TMP" XDG_CACHE_HOME="$PEER_TMP/cache" YARN_CACHE_FOLDER="$PEER_TMP/yarn"
+    npm_config_cache="$PEER_TMP/npm")
   tmp_arg=("$PEER_TMP")
 fi
 [ "$mode" = read ] || settings_args=(claude-settings write "$WORKDIR" ${tmp_arg[@]+"${tmp_arg[@]}"})
@@ -59,6 +60,7 @@ settings=$(python3 -I "$(cd "$(dirname "$0")" && pwd -P)/../../lib/secret_paths.
   { echo "cannot build the Claude deny settings" >&2; exit 3; }
 model_args=()
 [ -z "${MODEL:-}" ] || model_args=(--model "$MODEL")
+[ -z "${EFFORT:-}" ] || model_args+=(--effort "$EFFORT")
 # A peer lives minutes, so it uses the 5-minute prompt cache: writing it costs 1.25x the input price,
 # the 1-hour cache 2x. The runner clears the environment, so the variable is set here.
 peer_cmd=(env FORCE_PROMPT_CACHING_5M=1 ${tmp_env[@]+"${tmp_env[@]}"} claude
