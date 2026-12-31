@@ -1,0 +1,233 @@
+# Software Factory configuration (example proposal).
+# Copy to .agent-workflow/factory.yml only after review: it contains commands
+# (checks) that will be run. Check it with:
+#   python3 <skill>/scripts/factory_config.py validate
+#
+# Models: short names from MODELS in scripts/factory_config.py; a role's model
+# must be in its agent's list. An empty model passes none, so the CLI uses its
+# own default (no extra cost, e.g. on a free plan). Every role except lead takes
+# one entry or a list. Details: references/configuration.md.
+#
+# The lead never implements, reviews or writes tests. Every other entry is a
+# separate agent on its own model, also with the lead's agent and model:
+#   subagent: false (default) - a CLI process through the runner, with its
+#                               sandbox, clean environment and secret checks
+#   subagent: true            - the lead's own subagent on that model (lead's
+#                               agent only); it has the lead's permissions and
+#                               none of the runner's protections
+
+profile: simple # simple | advanced (advanced requires a tester and allows parallel tasks)
+
+# transport: herdr # peers in visible Herdr panes (lead inside Herdr); default: background
+
+agents:
+  # sandbox_enforced: true allows the agent to run as a peer. It declares that
+  # the CLI's read-only and sandbox controls work on this machine; it is not proof.
+  # Every peer is denied secret files (.env, keys, credentials; list in
+  # scripts/lib/secret_paths.py) and gets no inherited environment variables.
+  # strengths / model_strengths: hints the lead uses to choose an entry per task.
+  claude:
+    # Read: Read, Grep, Glob only (--restricted). Write: in its own worktree;
+    # edits only there, shell commands in Claude's sandbox without network.
+    # Write needs bubblewrap and socat on Linux; without them it refuses to start.
+    # Set false if these calls do not work on this machine.
+    sandbox_enforced: true
+    models: [opus-5.6, sonnet-5.6, haiku-5.5]
+    strengths: [design, implementation, debugging, review]
+    model_strengths:
+      opus-5.6: [hard tasks, architecture, security-sensitive code, debugging]
+      sonnet-5.6: [normal features, refactoring, tests, review]
+      haiku-5.5: [simple tasks, boilerplate, docs, small fixes]
+  codex:
+    # Runs with a permission profile: read = workspace read-only; write = only
+    # the workspace (an isolated Git worktree) is writable. Secret files,
+    # agent credentials and /proc are denied.
+    # A ChatGPT plan (free tier included) accepts only the models
+    # `codex debug models` lists as visible: luna-6 (gpt-6-luna, the default)
+    # and luna-5.6 (gpt-5.6-luna, legacy). models: [] = the CLI's default.
+    sandbox_enforced: true
+    models: [luna-6]
+    strengths: [implementation, tests, debugging, review]
+    model_strengths:
+      luna-6: [focused code review, general and regression tests, small fixes]
+  antigravity:
+    # Antigravity CLI (agy), read-only peer. Before setting sandbox_enforced: true:
+    #   1. Log in once interactively: run `agy`.
+    #   2. Add to ~/.gemini/antigravity-cli/settings.json, under permissions.deny:
+    #        "command(*)", "write_file(*)", "mcp(*)"
+    #      plus the read_file(...) rules for secret files printed by:
+    #        python3 -I <skill>/scripts/lib/secret_paths.py agy-deny
+    #      The adapter refuses to run without all of them. They apply to every
+    #      agy session of this user, not only factory calls.
+    #   3. Run `agy models` and keep below only the models it lists.
+    # Read-only; write mode is disabled.
+    sandbox_enforced: false
+    models: []
+    strengths: [review, exploration]
+
+  # External agents (API providers such as OpenRouter; references/configuration.md).
+  # Keys only in .agent-workflow/factory.secrets.yml (chmod 600), never here.
+  #   engine: codex - Codex CLI with this provider: tools, sandbox, can write
+  #   engine: api   - one text-only chat call: no file access, read roles only
+  # Roles using an external agent must name a model from its list.
+  # openrouter-coder:
+  #   type: external
+  #   engine: codex
+  #   provider: openrouter            # key: providers.openrouter.api_key
+  #   base_url: https://openrouter.ai/api/v1
+  #   wire_api: responses
+  #   sandbox_enforced: true
+  #   models: [qwen/qwen3-coder, deepseek/deepseek-chat-v3.1]
+  # openrouter-reviewer:
+  #   type: external
+  #   engine: api
+  #   provider: openrouter
+  #   base_url: https://openrouter.ai/api/v1
+  #   models: [google/gemini-2.5-pro]
+
+roles:
+  # Required, exactly one: the agent running this skill. Its model is the one
+  # the session was started with; the factory cannot change it.
+  lead:
+    agent: claude
+    model: opus-5.6
+
+  # Writes the spec and the design; in an analysis run, specs of the current
+  # code and the findings report.
+  architect:
+    # false: the lead does it (agents below are not used)
+    # true:  always a separate agent from the list below
+    # auto:  a separate agent only when the lead estimates more tasks (or, in
+    #        an analysis run, chooses more capabilities) than auto_above_tasks
+    separate_agent: false
+    auto_above_tasks: 4
+    # Several entries are choices: one per change, the first by default, a
+    # cheaper one (e.g. sonnet-5.6) for a small change; drafts by more (or, in
+    # an analysis run, capabilities split among them) only when you ask. A
+    # claude architect is
+    # a read-only CLI peer (needs claude sandbox_enforced: true), or add
+    # subagent: true to run it as the lead's subagent.
+    agents:
+      - { agent: claude, model: opus-5.6 }
+
+  # Required. One entry or a list. The lead gives each task to one entry by
+  # size, risk and strengths: simple tasks to a cheaper model, hard ones to a
+  # stronger one. The same agent may appear with several models. A CLI
+  # implementer works in its own worktree: codex, claude, or an external agent
+  # with engine: codex.
+  implementer:
+    - { agent: claude, model: opus-5.6 } # separate claude process: hard tasks
+    - { agent: claude, model: sonnet-5.6 } # or add subagent: true
+
+  # Required. One entry or a list. Every review is a separate call with a
+  # fresh context, so any entry may review code and tests, also the author's
+  # own agent and model; the lead prefers another agent or model. Designs (the
+  # lead's or the architect's) need a reviewer of another agent or another
+  # named model (an empty model is the CLI default and may be the same).
+  # review_routing sets how many entries review a task (one by default); the
+  # lead merges findings. To save Claude usage, list codex first or only.
+  # effort (codex and claude: low | medium | high | xhigh | max) sets the
+  # reasoning effort; lower spends fewer tokens per call.
+  reviewer:
+    - { agent: codex, model: luna-6, effort: medium } # reviews claude's code
+    - { agent: claude, model: sonnet-5.6 } # codex's tests, claude opus-5.6 code
+  # ...or split by type; each type is one entry or a list. code is required;
+  # design reviews designs and specs the architect (or the lead) wrote or
+  # changed in this run, in up to limits.design_rounds rounds (without it,
+  # code does), never a spec approved before the run; ui (and ux, if
+  # given) runs when ui_paths match, security when security_paths match:
+  # reviewer:
+  #   code:
+  #     - { agent: codex }
+  #     - { agent: antigravity, model: hydrogen-high }
+  #   design:   { agent: codex }
+  #   ui:       { agent: openrouter-reviewer, model: google/gemini-2.5-pro }
+  #   ux:       { agent: codex }
+  #   security: { agent: claude, model: opus-5.6 } # found what codex missed
+  # Each kind the lead chooses for a task is its own call.
+
+  # Optional in simple, required in advanced. Tests each task from outside,
+  # before and after the code, each call a separate instance; the lead prefers
+  # another agent or model than the task's implementer.
+  # One entry or a list does every test type:
+  # tester:
+  #   - { agent: codex }
+  # ...or split by type; general is required and takes every type without
+  # its own entries; security runs on security_paths, e2e on ui_paths:
+  # After the code, testers run only for a high-risk task or a gap.
+  tester:
+    general: { agent: codex, model: luna-6, effort: medium } # not a claude implementer
+  #   regression:  { agent: codex, model: luna-6, effort: low }
+  #   security:    { agent: claude, model: sonnet-5.6 }
+  #   performance: { agent: codex }
+  #   e2e:         { agent: codex }
+  # Reviewers and testers also take subagent: true.
+
+gates: # user approvals
+  idea: true
+  spec: true
+  final: true
+
+limits:
+  fix_rounds: 2 # per task; then the user decides (continue, accept, drop)
+  question_rounds: 1 # extra rounds with the architect after the first
+  peer_timeout_seconds: 900
+  check_timeout_seconds: 1800 # per check command in the gate
+  parallel_tasks: 1 # peer calls running at once, any role; >1 advanced only
+  design_rounds: 3 # design-review rounds at most; a 2nd only after a High finding or a changed approach
+  context_warn: 120000 # lead context (tokens): one-line cost note, keep the run files current; never stops a run
+  context_compact: 170000 # where the session compacts when started with `claude --autocompact 200k`
+
+spec: auto # auto: the project's format, else OpenSpec if installed, else ask | openspec | builtin | project
+spec_dir: docs/specs # where built-in template specs are stored
+
+checks: [] # the gate (scripts/gate.py) runs these in order in a fresh worktree:
+#  no installed dependencies and no gitignored local files (.env), so install
+#  first; non-interactive; never changing tracked files (no --fix), for example:
+#  - npm ci --prefer-offline
+#  - npm run lint
+#  - npm test -- --run
+#  - npm run build
+
+# Files no task may change unless its approved scope names them: what defines
+# the checks. The gate fails a change, addition or deletion. Globs; * matches /.
+protected_paths: []
+#  - package.json
+#  - Makefile
+#  - .github/*
+#  - "*eslint*"
+#  - "*.config.*"
+
+ui_paths: [] # globs; a match triggers the UI (and UX) review and the e2e tester
+security_paths: [] # globs; a match triggers the security review and tester
+
+# Code reviewers per task by the risk the lead rates (a number or all), taken in
+# list order from the eligible reviewer entries; never fewer than one per part.
+# The lead may suggest more for a task; you decide.
+review_routing:
+  low: 1
+  medium: 1
+  high: 1
+
+# Changes the user approves before a commit even with gates off. Leave out to
+# use the defaults: payments; auth and permissions; migrations; new or upgraded
+# dependencies; CI, build and deploy config; product decisions in the spec.
+# always_ask:
+#   - payments and billing
+#   - anything under src/billing/
+
+delivery: commit # commit | pr (after push approval: push the branch, open a PR; never merged)
+
+# Optional: passed to design, UI, UX and security reviews and testers.
+# project:
+#   purpose: "Invoicing for small businesses"
+#   users: [signed-out visitor, customer, admin]
+#   security_hotspots: [src/auth/, src/billing/webhooks/]
+#   design_system: [src/ui/tokens.ts, src/ui/components/]
+
+# dev_ports: { base: 5100, step: 10 } # dev server port per parallel task
+
+# Files the lead appends to every brief of a role (peers cannot see installed
+# skills; list self-contained files, relative to the project root):
+# peer_skills:
+#   tester: [.claude/skills/unit-testing/SKILL.md]

@@ -26,7 +26,9 @@ esac
 [ -s "$brief" ] || { echo "brief missing or empty: $brief" >&2; exit 2; }
 
 cd "$WORKDIR" || { echo "cannot enter WORKDIR: $WORKDIR" >&2; exit 2; }
-exec claude \
+# A peer lives minutes, so it uses the 5-minute prompt cache: writing it costs 1.25x the input price,
+# the 1-hour cache 2x. The runner clears the environment, so the variable is set here.
+exec env FORCE_PROMPT_CACHING_5M=1 claude \
   -p \
   --permission-mode "$permission_mode" \
   --output-format text \

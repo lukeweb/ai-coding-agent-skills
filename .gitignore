@@ -5,3 +5,6 @@ __pycache__/
 .claude/
 .agents/
 .agent-workflow/
+
+# Local review notes (not committed)
+REVIEW.md
