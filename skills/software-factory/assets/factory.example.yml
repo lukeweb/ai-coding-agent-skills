@@ -132,8 +132,9 @@ roles:
     - { agent: codex, model: luna-6, effort: medium } # reviews claude's code
     - { agent: claude, model: sonnet-5.6 } # codex's tests, claude opus-5.6 code
   # ...or split by type; each type is one entry or a list. code is required;
-  # design reviews the architect's (or the lead's) designs and specs, in up
-  # to limits.design_rounds rounds (without it, code does); ui (and ux, if
+  # design reviews designs and specs the architect (or the lead) wrote or
+  # changed in this run, in up to limits.design_rounds rounds (without it,
+  # code does), never a spec approved before the run; ui (and ux, if
   # given) runs when ui_paths match, security when security_paths match:
   # reviewer:
   #   code:
@@ -173,7 +174,9 @@ limits:
   peer_timeout_seconds: 900
   check_timeout_seconds: 1800 # per check command in the gate
   parallel_tasks: 1 # peer calls running at once, any role; >1 advanced only
-  design_rounds: 3 # design-review rounds at most; stops early when clean
+  design_rounds: 3 # design-review rounds at most; a 2nd only after a High finding or a changed approach
+  context_warn: 120000 # lead context (tokens): one-line cost note, keep the run files current; never stops a run
+  context_compact: 170000 # where the session compacts when started with `claude --autocompact 200k`
 
 spec: auto # auto: the project's format, else OpenSpec if installed, else ask | openspec | builtin | project
 spec_dir: docs/specs # where built-in template specs are stored

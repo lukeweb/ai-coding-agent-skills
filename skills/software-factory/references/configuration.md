@@ -24,7 +24,7 @@ file; the skill does not use other skills' configuration.
 | `agents.<name>` | CLI agents: `sandbox_enforced` (bool), `models` (short names). External agents: see below. Both: `strengths` and `model_strengths` | – |
 | `roles` | see below | – |
 | `gates` | `idea` (in an analysis run: the capability map), `spec`, `final`: true (the lead waits for the user) or false (the lead decides, records it and tells the user; `roles/lead.md`, *Gates*) | all true |
-| `limits` | `fix_rounds`, `question_rounds`, `peer_timeout_seconds`, `check_timeout_seconds` (per check command in the gate), `parallel_tasks` (peer calls running at once, of any role; more than 1 only in `advanced`), `design_rounds` (design-review rounds at most) | 2, 1, 900, 1800, 1, 3 |
+| `limits` | `fix_rounds`, `question_rounds`, `peer_timeout_seconds`, `check_timeout_seconds` (per check command in the gate), `parallel_tasks` (peer calls running at once, of any role; more than 1 only in `advanced`), `design_rounds` (design-review rounds at most), `context_warn` (the lead's context in tokens above which it mentions that a fresh session is cheaper, and keeps the run files ready for a compaction; it never stops a run), `context_compact` (where the session compacts, about 30k below the window given to `claude --autocompact`: 200k; not below `context_warn`). `context_block` is no longer used and only gives a warning | 2, 1, 900, 1800, 1, 3, 120000, 170000 |
 | `spec` | `auto` (the format the project uses, else OpenSpec if installed, else ask the user), `openspec`, `builtin`, `project` (the project's own format) | `auto` |
 | `spec_dir` | relative path where built-in template specs are stored | `docs/specs` |
 | `checks` | commands the gate (`scripts/gate.py`) runs in order in a fresh worktree, which has no installed dependencies and no gitignored local files (`.env`): start with the install command. Each must exit 0, be non-interactive and not change tracked files (no `--fix`, no snapshot or lockfile updates) or leave files Git does not ignore; the gate fails otherwise. With none, every gate fails: nothing would be verified | `[]` |
@@ -85,9 +85,10 @@ old keys `architect_mode` and `limits.architect_min_tasks` are errors that name 
 
 A split reviewer has the keys `code` (required), `design`, `ui`, `ux` and `security`, each one entry or a list.
 `design` reviews what the architect, or the lead without one, writes: designs, specs and the analysis report (kinds
-`design` and `spec`); without it, the `code` entries do. Each design goes through at most `limits.design_rounds`
-rounds: a review, the lead's decision on each finding, a revision by its author, and the next review of the changes
-and the earlier findings. The rounds stop early when a review has no accepted Medium or higher finding.
+`design` and `spec`); without it, the `code` entries do. It runs only for a spec or design written or changed in the
+run, never for one approved before it. Each goes through at most `limits.design_rounds` rounds: a review, the lead's
+decision on each finding and a revision by its author; the next round, on the changes and the earlier findings, only
+after a corrected High finding or a change of the approach or of a requirement's meaning.
 `roles.design_reviewer` is an error that names `roles.reviewer.design`. `ui` (and `ux`,
 when split) runs when the change touches `ui_paths`, `security` when it touches `security_paths` or the spec has
 security requirements. Without a split, one reviewer covers every kind that applies, and the UI review covers the UX

@@ -17,9 +17,9 @@ This file is for people setting the skill up. The agent's instructions are in [`
 ## How a run works
 
 ```text
-idea check (you decide) → spec (you approve) → design + design review (up to 3 rounds)
+idea check (you decide) → spec (you approve) → design + design review (new or changed specs only)
   → tests before the code → build (the implementer runs the tests) → gate (checks + protected files)
-  → tests after the code (high risk or a gap) → reviews, reading the code only, one call per kind the task needs
+  → tests after the code (high risk, a gap, or a browser check) → reviews, reading the code only, one call per kind the task needs
   → fixes (then you decide) → base check, gate, final review
   → final approval (you) → commit or pull request (push only with your separate approval) → cleanup
 ```
@@ -48,10 +48,12 @@ at a time. Listing several entries under a role gives the lead choices, not more
 second reviewer for a risky task, drafts by two architects) in the call plan it shows at each gate; it runs them only
 when you agree.
 
-Each review kind and each test type is a dedicated call with its own brief. The lead decides per task which it needs:
-a code review always, UI and UX reviews and e2e tests only when the change touches `ui_paths`, security reviews and
-tests only for `security_paths` or security requirements. Testers run after the code only for a high-risk task or when
-a gap shows; otherwise the gate's run of the before-tests is the check.
+Each review kind and each test type is a dedicated call with its own brief. The design reviewer runs only
+when the architect or the lead wrote or changed a spec or design in this run. The lead decides per task what else it
+needs: a code review always, UI and UX reviews and e2e tests only when the change touches `ui_paths`, security reviews
+and tests only for `security_paths` or security requirements. Testers run after the code only for a high-risk task,
+when a gap shows, or for a browser check of layout, scrolling, focus or timing; otherwise the gate's run of the
+before-tests is the check.
 
 The run's worktrees and their branches are removed after delivery by a small subagent (Haiku when the lead is
 Claude). The run's own branch stays until you merge it; at the start of a later run the lead offers to delete the
@@ -338,7 +340,7 @@ Needs `.agent-workflow/factory.secrets.yml` with `providers.openrouter.api_key` 
 | `limits.peer_timeout_seconds` | `900` | time limit per peer call |
 | `limits.check_timeout_seconds` | `1800` | time limit per check command |
 | `limits.parallel_tasks` | `1` | peer calls of any role running at once; more than one only in `advanced` |
-| `limits.design_rounds` | `3` | design-review rounds at most; they stop early when a round finds nothing Medium or higher |
+| `limits.design_rounds` | `3` | design-review rounds at most; a second one only after a High finding or a change of approach or meaning |
 | `checks`, `protected_paths` | `[]` | what the gate runs, and the files no task may change unless its scope names them |
 | `review_routing` | `low: 1, medium: 1, high: 1` | how many independent code reviewers a task gets by its risk; the lead may suggest more |
 | `always_ask` | payments, auth, migrations, dependencies, CI/deploy config, product decisions | changes you approve before a commit, even with gates off |
@@ -351,23 +353,24 @@ Needs `.agent-workflow/factory.secrets.yml` with `providers.openrouter.api_key` 
 | `spec` | `auto` | spec format: the project's own, else OpenSpec if installed, else the lead asks; or `openspec`, `builtin`, `project` |
 | `spec_dir` | `docs/specs` | where built-in template specs go |
 | `roles.architect.separate_agent` | – | `false` (the lead designs), `true`, or `auto` with `auto_above_tasks` |
-| `roles.reviewer.design` | – | who reviews designs and specs (split reviewer); without it, the code reviewer |
+| `roles.reviewer.design` | – | who reviews designs and specs written or changed in the run (split reviewer); without it, the code reviewer |
 
 The full reference is [`references/configuration.md`](references/configuration.md).
 
 ### Saving usage
 
 Each peer starts with an empty context and reads the project again, so the number of calls drives the cost. The defaults
-keep it low: one instance per role, one call at a time, and a short shared `context.md` the lead writes once and puts at
-the top of every brief. To spend less of your Claude plan, make `codex` the first (or only) entry of `reviewer` (and of
-`reviewer.design` when split), and consider `sonnet-5.6` as the architect for small changes. A long lead session costs
-more on every step: when the lead suggests it at a gate, start a new session and say "resume run RUN".
+keep it low: one instance per role, one call at a time, and a short shared `context.md` the lead writes once and puts in
+every brief. To spend less of your Claude plan, make `codex` the first (or only) entry of `reviewer` (and of
+`reviewer.design` when split), and consider `sonnet-5.6` as the architect for small changes. The lead is
+the largest part (47% of one Claude-only run): see *Session size*.
 
 On a free or small Codex plan, testers spend most of it: in one run they took about 3.2M of 3.6M Codex input tokens,
 mostly the same context re-sent on every turn. The factory keeps that down: testers run after the code only for a
-high-risk task or a gap, they run only their own test files with quiet output, and each entry can take a lower
-`effort` (`effort: low` for corrections and fix reviews). A ChatGPT plan's Codex accepts only the models `codex debug
-models` lists (`luna-6`, `luna-5.6` at the time of writing).
+high-risk task or a gap, they run only their own test files with quiet output, and each entry can take a lower `effort`
+(`effort: low` for corrections and fix reviews). A ChatGPT plan's Codex accepts only the models `codex debug models`
+lists (`luna-6`, `luna-5.6` at the time of writing). `medium` is `luna-6`'s default effort, so only `low` saves tokens.
+The adapters also leave the list of your installed skills out of Codex's prompt (`references/adapters.md`).
 
 Every `claude` and `codex` call saves the tokens its CLI reports next to its result (`claude` also the cost); the
 runner prints them after the call, the lead shows the total at each gate, and `factory_state.py RUN usage` lists them
@@ -413,6 +416,74 @@ A new session resumes a run from these files: ask the lead to continue the run. 
 requirement, the test that covers it and its result, missing coverage, the findings and the checks that were actually
 run.
 
+## Session size: compaction and new sessions
+
+The lead's whole conversation is sent again on every step, so a long session costs more. It never stops a run: the
+lead does not refuse to start, ask you to compact or wait because of the session's size.
+
+- **Start the lead in Claude Code with**
+
+  ```sh
+  claude --autocompact 200k
+  ```
+
+  The number is the size of a window, not the point of compaction: Claude Code compacts about 30k tokens before the
+  window is full (measured: 130k at 92k, 170k at about 140k; its docs: 400k at 367k), so 200k compacts at about 170k
+  (`limits.context_compact`). Smaller is not cheaper: the lead starts at about 40k and is at about 60k just after a
+  compaction, so with 130k it had only about 30k of work between two compactions, and each one writes about 35k tokens
+  to the cache again. In a simulation on one run, windows of 170k and 200k cost about the same and the 400k default
+  more.
+- **What happens then.** Claude Code replaces the history with a summary and the session goes on. The lead says in one
+  line that it was compacted and continues from the run files (`state.md`, `decisions.md`, `status`), where it keeps
+  every decision and the next step. The flag applies to this session only; `/autocompact 200k` typed in a session
+  also saves the size in your user settings for that model, for all projects.
+- **One feature, one session** is still the cheapest: type `/clear` before you ask for the next feature. Above
+  `limits.context_warn` (120000 tokens) the lead mentions this in one line and starts anyway.
+- **See what is left.** `scripts/statusline.py` shows it below the prompt, for example `Opus 5.6 | 96k | ~44% left before
+  compact`. Add to `~/.claude/settings.json` (Claude Code 2.1.336 or later):
+
+  ```json
+  "statusLine": { "type": "command", "command": "python3 -I /path/to/software-factory/scripts/statusline.py" }
+  ```
+
+- **With the optional hooks** (below): the PreCompact hook makes an automatic compaction wait while a peer call runs
+  (Claude Code tries again later; past about 50k tokens above `context_compact` it no longer waits) and tells the
+  summary what to keep; the session-start hook shows the run's status after a compaction or `/clear`; the context hook
+  reminds the lead above `context_warn` to keep the run files up to date.
+
+To compare runs, `python3 scripts/lead_usage.py TRANSCRIPT --run .agent-workflow/runs/<run>` prints the lead's tokens,
+its largest context, each compaction and the files it read more than once. TRANSCRIPT is the session's `.jsonl` file,
+the newest in `~/.claude/projects/<project folder>/`; peers are counted by `factory_state.py RUN usage`.
+
+## Optional hooks (Claude Code, Codex)
+
+Hooks make a run cheaper. They are optional; the skill works without them. Each agent has its own scripts
+(`scripts/hooks/claude/`, `scripts/hooks/codex/`) on shared logic (`scripts/hooks/common.py`). The adapters start every
+peer with `FACTORY_PEER=1`: the lead's hooks do nothing in a peer call, and the peer hooks act only there.
+
+| Hook | For | Event | What it does |
+| --- | --- | --- | --- |
+| `context-guard.py` | lead | before a Bash command | above `limits.context_warn` tokens of session context (120000) adds a note for the lead: at `factory_state.py RUN init`, tell the user in one line that a fresh session is cheaper and start the run; at `resume` and `next`, save open decisions to the run files and keep working. Never refuses a command |
+| `run-context.py` | lead | session start, resume, `/clear`, compaction | when a run is open in this project, shows its status and the top of its `state.md`, so a new session can resume it at once; after a compaction it also tells the lead to say so and re-read the run files |
+| `pre-compact.py` (Claude Code only) | lead | before a compaction | while a run is open: an automatic compaction waits while a peer call runs (`call.sh` marks it in the run's `tmp/running/`), up to 50000 tokens past `limits.context_compact`; otherwise tells the summary what to keep (the run folder, task stages, running calls, decisions not yet in the files). A `/compact` you type always goes ahead |
+| `trim-output.py lead` | lead | after a Bash command | output above 150 lines (an install, a build, a test run) is cut to the first 20 and last 60 lines; the full text is kept in the run's `tmp/` folder. Never cuts a command with any part that reads files or diffs (`git diff`/`show`/`log`, `cat`, `sed`, `head`, `tail`, `nl`, `awk`, `grep`, `factory_state show`, also after `cd …;`) or that names the skill's folder, and does nothing without an open run |
+| `result-check.py` | peers | before the peer ends | a peer that tries to end without the result format is sent back once to write it |
+| `trim-output.py peer` | writing peers | after a Bash command | output above 200 lines is cut to its failure lines and the last 40; the full text is kept in the call's temporary folder |
+
+- **Claude Code.** `claude` peers get the peer hooks with no setup (the adapters pass them in `--settings`). For the
+  lead, copy the `hooks` block of [`assets/hooks.claude.example.json`](assets/hooks.claude.example.json) into the
+  project's `.claude/settings.json` (merge it with any hooks you already have); change the path if the skill is not in
+  `.claude/skills/`.
+- **Codex.** Codex runs a hook only after you trust it, so the factory never passes hooks to a call itself. Merge
+  [`assets/hooks.codex.example.json`](assets/hooks.codex.example.json) into `~/.codex/hooks.json` (peers run in
+  worktrees whose own `.codex/` folder is ignored, so a project file would not reach them), replace
+  `/path/to/software-factory` with the skill's absolute path, then trust the hooks once with `/hooks` in Codex and check
+  that it lists them. Without them, peers and the lead run as before. Codex cannot edit a command's output, so its
+  trim hook replaces the result with the shortened text. Codex trusts each hook entry, not the script it runs: after
+  updating the skill, the new scripts run without a new review.
+
+Hooks run as your user, outside any sandbox: install only these fixed scripts.
+
 ## Troubleshooting
 
 | Problem | Cause and fix |
@@ -428,6 +499,7 @@ run.
 | an external agent fails with a secrets error | create `.agent-workflow/factory.secrets.yml` with the key and `chmod 600` it |
 | a gate fails on a protected path | the task changed a file in `protected_paths`; the lead asks for a fix, or allows that one file when the approved scope names it |
 | checks report duplicate or unexpected tests | a tool scans `.agent-workflow/worktrees/`: exclude `.agent-workflow/` in its config (setup step 2) |
+| the session compacts much earlier or later than about 170k | the lead was not started with `claude --autocompact 200k` (`/autocompact` without a value shows the window), or a peer call was running (the PreCompact hook makes it wait). A session left idle for about an hour above 200k tokens is compacted too (`idleCompaction`) |
 | peers report tests as "not run" | the worktree's dependencies could not be installed, or a tool needs a browser or service the sandbox cannot start; the lead runs or reports them |
 
 ## Files
@@ -441,9 +513,18 @@ run.
 | [`references/adapters.md`](references/adapters.md), [`references/adapter-internals.md`](references/adapter-internals.md) | how peers run and what each can access |
 | [`assets/factory.example.yml`](assets/factory.example.yml) | the commented example config |
 | [`assets/factory.secrets.example.yml`](assets/factory.secrets.example.yml) | the template for API keys |
-| `scripts/factory_config.py` | `validate` and `resolve ROLE [N]` |
+| [`assets/helper-brief.md`](assets/helper-brief.md) | the brief template for the lead's helper subagent (set-up, final worktree, cleanup) |
+| [`assets/hooks.claude.example.json`](assets/hooks.claude.example.json), [`assets/hooks.codex.example.json`](assets/hooks.codex.example.json) | the optional hooks: the lead's for Claude Code, all of them for Codex (`~/.codex/hooks.json`) |
+| `scripts/factory_config.py` | `validate`, `resolve ROLE [N]` and `peer-skills ROLE` |
+| `scripts/brief.sh`, `scripts/call.sh` | build a brief from the run's context, the task, the role file and `peer_skills`; register and make one peer call and record its usage |
+| `scripts/integrate.py` | an accepted result in one command: commit in its worktree, gate, apply to your tree (never commits there) |
+| `scripts/backup-check.sh` | says whether a backup branch's changes are all committed, before the lead deletes it |
+| `scripts/spec_text.py` | prints requirements and design decisions of an OpenSpec change for a brief |
+| `scripts/statusline.py` | Claude Code status line: context size and percent left before compaction (*Session size*) |
+| `scripts/lead_usage.py` | the lead's own tokens, largest context, compactions and re-read files from a Claude Code transcript (*Session size*) |
+| `scripts/hooks/` | the hooks: `claude/` and `codex/` (the lead's and the peers'), `common.py` (their shared logic) |
 | `scripts/gate.py` | runs the checks on one commit and fails on protected paths |
-| `scripts/factory_state.py` | the run's task stages and who made each call; refuses skipped steps; `status --html`; `usage`; `next` call id; `show` a result's key sections |
+| `scripts/factory_state.py` | the run's task stages and who made each call; refuses skipped steps; `status --html`; `usage` per model and per role; `next` call id; `show` a result's key sections |
 | `scripts/check_agents.py` | one real call per peer entry: login, result format, write boundary |
 | `scripts/run-agent.sh`, `scripts/adapters/`, `scripts/lib/` | the runner, the agent adapters and the secret checks |
 | `scripts/test_*.py` | tests: `python3 -m unittest discover -s scripts -p 'test_*.py'` |

@@ -56,7 +56,17 @@ while IFS= read -r line; do profile+=(-c "$line"); done < <(python3 -I "$(cd "$(
 model_args=()
 [ -z "${MODEL:-}" ] || model_args=(-m "$MODEL")
 [ -z "${EFFORT:-}" ] || model_args+=(-c "model_reasoning_effort=\"$EFFORT\"")
-peer_cmd=(env ${tmp_env[@]+"${tmp_env[@]}"} codex exec
+# The user's installed skills are listed in Codex's prompt on every turn (about 1.5k tokens): peers get the skills they
+# need from the brief (peer_skills), so the list is left out.
+model_args+=(-c "skills.include_instructions=false")
+# The workspace and its project are marked untrusted for this call: Codex skips their own .codex/ config, hooks and
+# rules (AGENTS.md still loads). Hooks run only if the user trusted them; the factory's peer hooks, installed once in
+# ~/.codex/hooks.json, act only when FACTORY_PEER=1 (README, Optional hooks).
+untrusted=()
+while IFS= read -r line; do untrusted+=(-c "$line"); done < <(python3 -I "$(cd "$(dirname "$0")" && pwd -P)/../../lib/secret_paths.py" codex-untrusted "$WORKDIR")
+[ "${#untrusted[@]}" -ge 2 ] || { echo "cannot mark the Codex workspace untrusted" >&2; exit 3; }
+model_args+=("${untrusted[@]}")
+peer_cmd=(env FACTORY_PEER=1 ${tmp_env[@]+"${tmp_env[@]}"} codex exec
   --json
   ${model_args[@]+"${model_args[@]}"}
   "${profile[@]}"

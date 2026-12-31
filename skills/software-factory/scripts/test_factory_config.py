@@ -70,6 +70,19 @@ class Valid(unittest.TestCase):
         cfg = config(roles__reviewer={"agent": "antigravity", "model": "hydrogen-high"})
         self.assertEqual(cfg.resolve("reviewer", 1)[:4], ("antigravity", "gemini-4-hydrogen-high", False, "background"))
 
+    def test_context_limits(self):
+        limits = config().limits
+        self.assertEqual((limits["context_warn"], limits["context_compact"]), (120000, 170000))
+        self.assertNotIn("context_block", limits)
+        self.assertEqual(config(limits={"context_warn": 40000, "context_compact": 90000}).errors, [])
+        bad = config(limits={"context_warn": 90000, "context_compact": 80000})
+        self.assertTrue(any("context_compact must not be below" in e for e in bad.errors), bad.errors)
+
+    def test_an_old_context_block_only_warns(self):
+        cfg = config(limits={"context_block": 100000})
+        self.assertEqual(cfg.errors, [])
+        self.assertTrue(any("context_block is no longer used" in w for w in cfg.warnings), cfg.warnings)
+
     def test_effort_per_entry(self):
         cfg = config(roles__reviewer={"agent": "codex", "effort": "low"})
         self.assertEqual(cfg.errors, [])

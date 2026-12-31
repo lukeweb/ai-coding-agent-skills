@@ -41,12 +41,19 @@ accepted findings about the tests.
 - Tests are deterministic: no real network, clock or randomness without control, no order dependence. Use fakes or
   local test servers instead of real external systems; never attack or load real systems.
 - *Before* the code, tests for behaviour that does not exist yet must fail for that reason only (missing feature),
-  never because of a broken test; say which tests are expected to fail until the implementation. A missing export
+  never because of a broken test; say which tests are expected to fail until the implementation. Show it: run every
+  new test on the unchanged code and give, under `## Tests`, each one's actual failure line (an assertion about the
+  missing behaviour, not a syntax, import or fixture error). A missing export
   or file fails a test before its later expectations run: check those expectations against the spec and the present
   code by reading, so a wrong one is not found only after the code exists.
 - *After* the code, a failing test is a finding, not something you fix in the code. Report the failing test, the
   criterion, the expected and actual result, and whether you think the code or the test is wrong; the lead decides.
 - Never weaken, skip or delete an existing test. If one seems wrong, report it.
+- **Tests that start processes** (a server, a CLI, a worker) must stop them by themselves and assert the exact exit
+  code, including a test of the successful run; never leave one running. If your sandbox refuses to start child
+  processes, write the tests, report them as `not run` with that reason, and the lead runs them. The same for tests
+  that need the network to start (Corepack downloading a package manager, Playwright downloading browsers): use the
+  tools already in `node_modules/.bin` when they work offline, otherwise report `not run` with the command.
 - **Flaky tests.** A test that fails and then passes without a change: run it at most three times with the same
   command, report every outcome and the first failure, and call it flaky, never passed. Never make a test pass by
   retrying in the test code.
@@ -96,6 +103,10 @@ accepted findings about the tests.
   elements by role, label or test ID, not by layout. *After:* run them against the change; for UI, basic
   accessibility checks (labels, keyboard use, focus, contrast where the tool checks it). If the app, a browser or a
   service cannot start in your sandbox, report the tests as not run with the command the lead can run instead.
+  *Browser check* (the brief says so; layout, focus, scrolling or timing): drive the real component in a real browser,
+  with scripted data where the real source is slow or missing. Vary speed (events per second), input (keys, wheel,
+  small steps, touch) and window size, include moves during an update, and print one line per case with the measured
+  value and pass or fail. Keep the script where the brief says, so the same cases run again after a fix.
 
 ## Fix tasks
 

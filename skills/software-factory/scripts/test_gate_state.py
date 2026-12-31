@@ -289,9 +289,11 @@ class State(unittest.TestCase):
         self.decide("REVIEWED T01: accepted — fine")
         sha = self.commit("broken.txt")
         self.ok("accept", "01", "T01", "--commit", sha, "--from", self.base)
-        self.ok(*self.gate())
+        res = self.state(*self.gate())
+        self.assertEqual(res.returncode, 3, res.stdout + res.stderr)
         self.assertEqual(self.stage(), "gate-failed")
         self.refused("apply", "01", text="passed gate")
+        self.refused(*self.gate(), text="needs --reason")
         self.refused("call", "01", "T02", "review", text="after the change is applied")
 
     def test_protected_path_needs_allow(self):
@@ -302,6 +304,29 @@ class State(unittest.TestCase):
         self.ok("accept", "01", "T01", "--commit", sha, "--from", self.base)
         self.ok(*self.gate(), "--allow", "ci.yml")
         self.assertEqual(self.stage(), "gated")
+
+    def test_every_allow_counts_and_a_wrong_failure_can_be_gated_again(self):
+        self.ok("call", "01", "T01", "impl")
+        self.result("T01")
+        self.decide("REVIEWED T01: accepted — fine")
+        self.commit("ci.yml")
+        sha = self.commit("ci2.yml")
+        self.ok("accept", "01", "T01", "--commit", sha, "--from", self.base)
+        cfg = self.config + ".two"
+        with open(self.config) as src, open(cfg, "w") as f:
+            f.write(src.read().replace("protected_paths: ['ci.yml']", "protected_paths: ['ci.yml', 'ci2.yml']"))
+        gate = ("gate", "01", self.repo, "--config", cfg)
+        self.assertEqual(self.state(*gate, "--allow", "ci.yml").returncode, 3)
+        self.assertEqual(self.stage(), "gate-failed")
+        self.ok(*gate, "--allow", "ci.yml", "--allow", "ci2.yml", "--reason", "both files are in the approved scope")
+        self.assertEqual(self.stage(), "gated")
+        gates = os.path.join(self.run_dir, "gates")
+        self.assertEqual(sorted(os.listdir(gates)), ["01-r0-b.md", "01-r0.md"])
+        with open(os.path.join(self.run_dir, "state.json")) as f:
+            task = json.load(f)["tasks"]["01"]
+        history = task["history"]
+        self.assertIn("(allowed ci.yml, ci2.yml) again: both files", history[-1])
+        self.assertEqual(task["rounds"], 0)
 
     def test_incomplete_results_need_a_decision(self):
         self.to_applied()
@@ -433,8 +458,46 @@ class State(unittest.TestCase):
                       out)
         self.assertIn("claude claude-sonnet-5-5: 1 calls", out)
         self.assertIn("(1 without a cost)", out)
-        self.assertIn("total $0.75", out)
-        self.assertIn("usage: 3 calls with a report, $0.75", self.ok("status"))
+        self.assertIn("total $0.75 for priced calls (1 without a cost)", out)
+        self.assertIn("usage: 3 calls with a report, $0.75 for priced calls (1 without a cost)", self.ok("status"))
+
+    def test_usage_per_kind_of_call_and_role(self):
+        for name in ("T01-design-review-reviewer-claude", "T02-design-review-reviewer-claude", "T03-fix-tester-codex"):
+            with open(os.path.join(self.run_dir, "results", name + ".usage.json"), "w") as f:
+                json.dump({"input_tokens": 10, "output_tokens": 5, "cost_usd": 0.5, "models": ["m"]}, f)
+        roles = self.ok("usage").split("per kind of call and role:\n")[1]
+        self.assertIn("design-review-reviewer: 2 calls, input 20, output 10, cache write 0, cache read 0, $1.00", roles)
+        self.assertIn("fix-tester: 1 calls", roles)
+        self.assertEqual(roles.count("total "), 1)
+
+    def test_the_final_review_belongs_to_the_run(self):
+        by = ("--by", "claude:opus-5.6")
+        self.refused("call", "final", "T05", "review", *by, text="every task is done or dropped")
+        self.to_applied()
+        self.review("T02")
+        self.ok("reviewed", "01")
+        self.ok("done", "01")
+        self.refused("call", "final", "T05", "test", "--by", "codex", text="only review calls")
+        self.refused("call", "final", "T02", "review", *by, text="registered already")
+        self.assertIn("final review: call T05", self.ok("call", "final", "T05", "review", *by))
+        self.refused("call", "final", "T05", "review", *by, text="registered already")
+        self.assertIn("final review T05 by claude:opus-5.6: no result yet", self.ok("status"))
+        self.result("T05", "PARTIAL")
+        self.assertIn("final review T05 by claude:opus-5.6: PARTIAL", self.ok("status"))
+        self.assertEqual(self.ok("next").strip(), "T06")
+
+    def test_refusals_name_the_accepted_values(self):
+        self.refused("call", "01", "T01", "code-review", "--by", "codex", text="kind is one of impl, test, fix, review")
+        self.refused("call", "01", "T01", "impl", "--by", "claude:claude-opus-5-6",
+                     text="short names used there: claude:opus-5.6, claude:sonnet-5.5")
+
+    def test_usage_without_any_cost_says_so(self):
+        with open(os.path.join(self.run_dir, "results", "T01-review-reviewer-codex.usage.json"), "w") as f:
+            json.dump({"input_tokens": 10, "output_tokens": 5, "cost_usd": None, "models": ["gpt-6-luna"]}, f)
+        out = self.ok("usage")
+        self.assertIn("codex gpt-6-luna: 1 calls, input 10, output 5, cache write 0, cache read 0, cost n/a", out)
+        self.assertIn("total cost n/a", out)
+        self.assertNotIn("$0.00", out)
 
     def test_spec_and_analysis_runs_have_no_tasks(self):
         for kind in ("spec", "analysis"):

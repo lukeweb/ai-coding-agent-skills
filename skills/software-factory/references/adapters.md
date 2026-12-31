@@ -35,6 +35,19 @@ input price to write) replaces the default 1-hour one (2×). They read Claude's 
 `RESULT.usage.json` (with the number of denied commands); the runner prints them after the call, also after an
 invalid result. The Codex adapters run `codex exec --json` through `scripts/lib/codex-stream.py`, which prints a
 readable log and saves the summed `turn.completed` tokens (input, cached, output, reasoning; no cost) the same way.
+They pass `-c skills.include_instructions=false`: Codex otherwise lists the user's installed skills in every turn's
+prompt (about 1.5k tokens); peers get the skills they need from the brief (`peer_skills`).
+
+**Peer hooks (`claude`, `codex`).** The adapters start every `claude` and `codex` peer with `FACTORY_PEER=1`. Two
+hooks, fixed scripts of this skill in `scripts/hooks/claude/` and `scripts/hooks/codex/` (never the project's own
+hooks; hooks run outside the peer's sandbox), act only then: `result-check.py` (Stop) sends a peer that tries to end
+without the result format back once to write it, and, in write mode, `trim-output.py peer` (PostToolUse, Bash) cuts a
+command's output above 200 lines to its failure lines and the last 40, keeping the full text in `$FACTORY_TMP`. Both do
+nothing on any error. Claude gets them in the settings `secret_paths.py claude-settings` builds. Codex runs only hooks
+the user trusted, so they work for `codex` peers once the user installs them in `~/.codex/hooks.json` and trusts them
+(README, *Optional hooks*); the adapters never bypass hook trust. Each Codex call also gets `secret_paths.py
+codex-untrusted`: the workspace and its project are marked untrusted for that call, so Codex skips their own `.codex/`
+config, hooks and rules (their `AGENTS.md` files still load).
 
 A subagent (`subagent: true`) does not go through the runner or an adapter: the lead's tool starts it, with the
 lead's permissions (`roles/lead.md`, *Running a subagent*).
@@ -62,9 +75,9 @@ git worktree add .agent-workflow/worktrees/NAME -b BRANCH BASE_COMMIT
 ```
 
 `NAME` is the branch with `/` replaced by `-`. Worktrees see committed files only. Record each worktree and branch in
-`state.md`. Before the final report, check it with `git -C WORKTREE status --short` and remove it with
-`git worktree remove`. The lead's cleanup deletes the run's worktree branches (`references/build.md`, *Cleanup*);
-delete any other branch only when the user asks, after checking it is merged.
+`state.md`. Before the final report, check it with `git -C WORKTREE status --short` and remove it with `git worktree
+remove`. The lead's cleanup deletes the run's worktree branches (`references/build.md`, *Helper subagents*); delete any
+other branch only when the user asks, after checking it is merged.
 
 ## Herdr panes
 

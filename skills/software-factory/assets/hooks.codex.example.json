@@ -1,0 +1,56 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I /path/to/software-factory/scripts/hooks/codex/run-context.py",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I /path/to/software-factory/scripts/hooks/codex/context-guard.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I /path/to/software-factory/scripts/hooks/codex/trim-output.py lead",
+            "timeout": 20
+          },
+          {
+            "type": "command",
+            "command": "python3 -I /path/to/software-factory/scripts/hooks/codex/trim-output.py peer",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I /path/to/software-factory/scripts/hooks/codex/result-check.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

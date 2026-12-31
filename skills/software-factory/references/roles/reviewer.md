@@ -92,7 +92,7 @@ found); report important behaviour the spec leaves out. "Not found" is not "fals
 - *Correctness:* wrong logic, unhandled errors and edge cases, concurrency, resource leaks, removed checks (use
   `git log -S` and `git blame` to see why they existed), callers of changed functions (`git grep`), and the tests:
   they would fail if the code were broken, they test the criterion and not the implementation, no test was weakened,
-  skipped or deleted.
+  skipped or deleted. Documentation the change makes wrong (README, docs, comments, changelog) is a *Spec* finding.
 
 Review risky files first and deepest: authentication, payments, data writes and migrations, concurrency, input
 parsing, public interfaces.

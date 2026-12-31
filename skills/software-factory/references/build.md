@@ -34,7 +34,12 @@ tests, code reviews and delivery. Read this file only then; spec and analysis ru
      under *Verification* the task's tests, lint and type check run with the brief's commands and exit 0: a `COMPLETE`
      without them is not accepted, so no tester or reviewer ever sees code its author has not run. Record `REVIEWED TNN:
      accepted|rejected — reason` in `decisions.md`. A rejected result: `reject TASK TNN` (`roles/lead.md`, *Run state*).
-   - **Result commit.** Accepted: in the worktree, stage exactly the reviewed paths, compare `git diff --cached
+   - **In one command.** Accepted and recorded as `REVIEWED`: `scripts/integrate.py RUN TASK TNN WORKTREE FROM [--allow
+     GLOB]… -- PATHS` with exactly the paths you reviewed does the next three points (commit, `accept`, gate, apply
+     with the before-tests first, `apply`) and stops at the first failure, saying what is left. Before-tests stop after
+     `accept`. Record the range it prints in `state.md`. The points below are its rules, and for the cases it leaves to
+     you (after-tests; a fix of a task whose first gate failed; `advanced` with several results).
+   - **Result commit.** In the worktree, stage exactly the reviewed paths, compare `git diff --cached
      --name-only` with them, run `scripts/check-staged.sh` there (by its absolute path) and commit only when it exits
      0, as `result: TNN` on the worktree's own branch, never the run's branch. Commit in worktrees with `git -c
      core.hooksPath=/dev/null commit`: the project's hooks would run peer-written code with your rights. Record the
@@ -44,18 +49,22 @@ tests, code reviews and delivery. Read this file only then; spec and analysis ru
    - **Gate.** `factory_state.py RUN gate TASK WORKTREE` runs `scripts/gate.py` on the task's commit itself and writes
      `RUN/gates/TASK-rN.md`. It runs the `checks` defined in `factory.yml` (never commands a peer suggests), fails
      when there are none, and fails when the range changes a `protected_paths` file; pass `--allow GLOB` only for a
-     protected file the approved task scope names, and record why in `decisions.md`. FAIL: no tester or reviewer is
-     called on that commit; give a fix task to the author (the gate file is its input) or reject the result. Only real
+     protected file the approved task scope names (one `--allow` per file), and record why in `decisions.md`. FAIL
+     (exit 3): no tester or reviewer is called on that commit; give a fix task to the author (the gate file is its
+     input) or reject the result. A FAIL that was not the commit's fault (a missing `--allow`, a wrong check in
+     `factory.yml`): run `gate` again on the same commit with `--reason TEXT`; it counts no fix round. A gate that
+     could not run at all (invalid config) is refused and records nothing: fix the cause and run it again. Only real
      exit codes count, never a peer's claim.
    - **Apply** with `git -C WORKTREE diff --binary FROM RESULT | git apply --check`, then without `--check`, to the
      primary tree; record it in `state.md`. Several results (`advanced`): one at a time in task order, running the
      checks after each. A diff that does not apply: do not merge it by hand; give the task again, prepared on top of
      the work already applied (*Worktrees for dependent tasks*), or stop and ask the user. Before-tests are the
      exception (*Testing*). Then `apply TASK`.
-   - Per task, in this order: the testers' *after* phase (*Testing*), then the reviews (`roles/lead.md`, *Reviews*, and
+   - Per task, in this order: the browser check, if the task needs one, and the testers' *after* phase (*Testing*), then
+     the reviews (`roles/lead.md`, *Reviews*, and
      *Code reviews*), each call registered first (`call TASK TNN test|review`); when every result is in, `reviewed
      TASK`; then fixes and fix reviews, or `done TASK`. `reviewed` needs every result `COMPLETE`; for one that is not
-     (*Testing*, 3), call again or record `INCOMPLETE TNN: accepted — reason` in `decisions.md` and report the gap.
+     (*Testing*, 4), call again or record `INCOMPLETE TNN: accepted — reason` in `decisions.md` and report the gap.
      Verify each tester and reviewer finding in the code before accepting or rejecting it, with a reason in
      `decisions.md`; verify only what you act on.
    - The author of the code or test fixes accepted findings, in the same worktree on top of its `result: TNN` commit
@@ -67,11 +76,15 @@ tests, code reviews and delivery. Read this file only then; spec and analysis ru
    commit (`git fetch` if it has a remote, then compare): if it did, tell the user, bring the run's branch up to date
    with it (a git branching skill if installed; conflicts are the user's call) and treat the result as a new integrated
    change. Build the `final` worktree (*Code reviews*), run the gate on it (`gate.py WORKTREE BASE RUN/gates/final.md`),
-   run the `final-review` and act on its findings like any other. Then get the user's final approval (gate `final`,
-   `roles/lead.md`, *Gates*), stage explicit paths, run `scripts/check-staged.sh` and commit only when it exits
+   run the `final-review` (registered with `call final TNN review`) and act on its findings like any other. Skip the `final-review` when it would review the same
+   code again: one task, no fix round, no base change, and the final range equals the task's reviewed range; the code
+   review then counts as the final review (record that in `decisions.md`). Then get the user's final approval (gate
+   `final`, `roles/lead.md`, *Gates*), stage explicit paths, run `scripts/check-staged.sh` and commit only when it exits
    0. Push only after separate approval; with `delivery: pr`, after that approval push the run's branch and open a
-   pull request (`gh pr create`, the final report as its body); never merge it. Close the Herdr panes this run
-   opened, clean up (*Cleanup*) and write the final report.
+   pull request (`gh pr create`, the final report as its body); never merge it. When the user leaves the change
+   uncommitted, keep the `final` worktree's branch as a backup: after its worktree is removed, `git branch -m BRANCH
+   factory/backup-RUN_ID` (local only, never pushed), and name it in the final report. Close the Herdr panes this run
+   opened, clean up (*Helper subagents*) and write the final report.
 
 ## After the fix-round limit
 
@@ -101,21 +114,31 @@ gives two choices. Give each task to one entry and record the entry and a one-li
    unfinished tasks and fixes to the next suitable entry by these rules and tell the user. With no implementer left,
    stop and ask.
 
-## Cleanup
+## Helper subagents
 
-After delivery, the run's worktrees and their branches hold only work that is already on the run's branch, or that
-was rejected or dropped. Hand their removal to a subagent on your tool's smallest model (Claude: Haiku; it needs no
-project knowledge), so it costs little; if your tool cannot start one, do it yourself. Its brief lists exactly:
+Mechanical jobs that need no project knowledge go to a helper subagent on your tool's smallest model (Claude: Haiku):
+each of your own steps re-reads your whole context, a helper's steps do not. Only these jobs, each from the template
+`assets/helper-brief.md` with the exact commands and the result you expect from each; never a single command (the
+brief costs more than it saves). If your tool cannot start a subagent, do the job yourself.
 
-- each worktree of this run (`state.md`), first checked by you with `git -C PATH status --porcelain`: remove it with
-  `git worktree remove PATH`, adding `--force` only where you saw nothing but empty sandbox placeholders (`.bashrc`,
-  `.gitconfig` and the like); a worktree with any other change stays, and you tell the user;
-- each worktree branch of this run whose commits are applied, rejected or dropped (`state.md`): `git branch -D BRANCH`;
-- the run's own branch is never on the list: it holds the delivered change until the user merges it.
+- **Set-up** (before the first task): create the run's branch, the baseline gate (step 1) and the task worktrees with
+  their dependency installs (*Worktrees for dependent tasks*); the helper reports each exit code.
+- **Final worktree** (step 4): create it from the base commit and apply every accepted range in order; you check its
+  status and commit it as `final: whole change` (*Code reviews*). It may run next to the last reviews.
+- **Cleanup** (after delivery): the run's worktrees and their branches hold only work that is already on the run's
+  branch, or that was rejected or dropped. The brief lists exactly: each worktree of this run (`state.md`), checked by
+  you first with `git -C PATH status --porcelain`, to remove with `git worktree remove PATH` (`--force` only where you
+  saw nothing but empty sandbox placeholders such as `.bashrc` or `.gitconfig`; a worktree with any other change stays,
+  and you tell the user); each worktree branch whose commits are applied, rejected or dropped, to delete with `git
+  branch -D BRANCH`. The run's own branch is never on the list: it holds the delivered change until the user merges it.
+  Nor is a `factory/backup-*` branch (*Deliver*).
+- **Backup check** (at the next run's set-up, or when the user says the change is committed): for each
+  `factory/backup-*` branch, `scripts/backup-check.sh BRANCH` exits 0 when every file the backup changed is the same in
+  `HEAD`: then `git branch -D BRANCH`. On any other exit code keep it and tell the user.
 
-The subagent runs only those commands, one per call, reports each with its exit code and changes nothing else (no
-checkout, reset, push or other branch). Check its report against `git worktree list` and `git branch --list`, and
-record the removals in `state.md`.
+A helper runs only the listed commands, one per call, reports each with its exit code and changes nothing else (no
+checkout, reset, push or other branch). Check its report (`git worktree list`, `git branch --list`, the gate file)
+before you go on, and record what it did in `state.md`.
 
 ## Worktrees for dependent tasks
 
@@ -150,7 +173,9 @@ Each type is its own dedicated call with its own brief, also when one entry does
 `factory_config.py resolve tester.TYPE [N]`; prefer an entry of another agent or model than the task's implementer
 (`roles/lead.md`, *Reviews*, *Eligible*). Append `references/roles/tester.md` to every `test` brief without reading it,
 and name the type, the phase, the criteria with IDs, the files in scope (shared fixtures included only when the tester
-may change them) and, after the code, which tests the implementer wrote.
+may change them) and, after the code, which tests the implementer wrote. When tests must start processes and the
+tester's sandbox may refuse them (Codex write mode does), or need the network (`yarn` through Corepack downloads Yarn;
+Playwright browsers), say in the brief that you run those tests yourself.
 
 1. **Before the code.** For each chosen type, a `test` brief (phase *before*, call kind `test`) on a worktree from the
    base commit: general and e2e tests from the spec, regression characterisation tests, security negative tests, the
@@ -166,11 +191,18 @@ may change them) and, after the code, which tests the implementer wrote.
    needed type gets a second `test` brief (phase *after*) on a worktree seeded with the change and the earlier tests
    (one seed commit); its result range is the after-tests only, applied like any result. A failure is a finding: a fix
    task for the implementer (code wrong) or the tester (test wrong).
-3. **Results.** `PARTIAL`, `BLOCKED`, `not run` and flaky mean missing coverage, never a pass: record it, and run the
+3. **Browser check**, between the gate and the review, for a task whose result depends on layout, focus, scrolling or
+   timing: a simulated DOM (jsdom) has no layout, so tests and a code review can both pass a rule that fails in a
+   browser. It is an `e2e` `test` call (phase *after*): the tester writes a script or test that drives the real
+   component in a real browser at several speeds and sizes, runs it, and keeps it for the fix rounds. You never write
+   it; where the tester's sandbox cannot start a browser, you run it and give the output to the next call. No `tester`
+   or no browser: report the behaviour as not checked. Try a fix for such a finding with the script before the last fix
+   round is used.
+4. **Results.** `PARTIAL`, `BLOCKED`, `not run` and flaky mean missing coverage, never a pass: record it, and run the
    command yourself where the tester could not (an e2e suite that needs a browser or a running service), or report it
    as untested. A type the tester reports as not applicable needs your acceptance with a reason. Re-run every test the
    `checks` do not include (e2e, performance) after each fix round, yourself or with a new tester call.
-4. **Overlap.** Merge a security tester's and a security reviewer's findings about the same problem into one.
+5. **Overlap.** Merge a security tester's and a security reviewer's findings about the same problem into one.
 
 Implementer unit tests never count as independent coverage. Without a tester, the final report says that no
 independent tests were written.
@@ -184,7 +216,10 @@ What `roles/lead.md`, *Reviews*, leaves to the build phase:
   gets one range per part, each named in the brief. The seed is context, not the task's work. For `final`, create a
   worktree from the base commit, apply every accepted range in order, commit it there as `final: whole change` and
   give the range `BASE..FINAL`. The brief carries the requirement text with IDs, the authors, the check results and
-  the testers' results as facts, never your conclusions.
+  the testers' results as facts, never your conclusions; for `final` also the earlier independent review of each part
+  (call id, reviewer's model), so a reviewer on an author's model does not report those parts as
+  unreviewed. It lists the cases the plan checks by hand (by you or the user) so the reviewer does not spend its call
+  re-checking them.
 - **Reviewers without a shell** (`claude` in read mode, `antigravity`, `engine: api`) cannot run git: put the diff of
   each range (`git diff FROM RESULT`, which includes new files once committed) in the brief, and for an `api` agent
   the needed surrounding code too. If that is too large, or the runner refuses the brief because the diff holds

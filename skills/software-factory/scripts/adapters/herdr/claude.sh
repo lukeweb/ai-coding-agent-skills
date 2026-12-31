@@ -63,7 +63,7 @@ model_args=()
 [ -z "${EFFORT:-}" ] || model_args+=(--effort "$EFFORT")
 # A peer lives minutes, so it uses the 5-minute prompt cache: writing it costs 1.25x the input price,
 # the 1-hour cache 2x. The runner clears the environment, so the variable is set here.
-peer_cmd=(env FORCE_PROMPT_CACHING_5M=1 ${tmp_env[@]+"${tmp_env[@]}"} claude
+peer_cmd=(env FORCE_PROMPT_CACHING_5M=1 FACTORY_PEER=1 ${tmp_env[@]+"${tmp_env[@]}"} claude
   -p
   ${model_args[@]+"${model_args[@]}"}
   --permission-mode "$permission_mode"

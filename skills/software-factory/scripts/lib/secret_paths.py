@@ -4,6 +4,7 @@ Usage:
   python3 -I secret_paths.py claude-settings        JSON for `claude --settings` (read mode)
   python3 -I secret_paths.py claude-settings write WORKDIR [TMP]   the same for write mode, confined to WORKDIR
   python3 -I secret_paths.py codex-config MODE [WORKDIR [TMP]]  `-c` values for `codex exec` (one per line), MODE read|write
+  python3 -I secret_paths.py codex-untrusted WORKDIR            `-c` values marking WORKDIR and its project untrusted
 TMP (write mode only) is the call's own temporary folder (RUN/tmp/TNN), the one other place the peer may write.
   python3 -I secret_paths.py agy-deny               read_file(...) rules Antigravity settings must deny
   python3 -I secret_paths.py is-secret PATH         exit 0 if PATH (relative to the repo) is a secret file
@@ -16,6 +17,7 @@ secret files. Templates such as .env.example stay readable.
 import fnmatch
 import json
 import os
+import shlex
 import sys
 
 # Relative to the workspace (gitignore-style globs).
@@ -94,12 +96,27 @@ def temp_folder(tmp, workdir):
     return tmp
 
 
+HOOKS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hooks", "claude")
+
+
+def peer_hooks(write):
+    """The factory's own hooks for claude peers (fixed scripts of this skill, never the project's): every peer must end
+    with the result format; a writing peer's long command output is cut, the full text kept in $FACTORY_TMP."""
+    def command(script, *args):
+        return " ".join(shlex.quote(p) for p in ("python3", "-I", os.path.join(HOOKS, script), *args))
+    hooks = {"Stop": [{"hooks": [{"type": "command", "command": command("result-check.py"), "timeout": 10}]}]}
+    if write:
+        hooks["PostToolUse"] = [{"matcher": "Bash", "hooks": [
+            {"type": "command", "command": command("trim-output.py", "peer"), "timeout": 20}]}]
+    return hooks
+
+
 def claude_settings(workdir=None, tmp=None):
     """Read mode: deny rules only. Write mode (workdir given): edits allowed only under workdir, shell commands only
     in Claude's sandbox with no network and no way out of it, and refuse to start when the sandbox cannot run."""
     rules = [f"Read({p})" for p in PROJECT] + [f"Read(~/{h})" for h in HOME] + [f"Read(~/{h}/**)" for h in HOME]
     if workdir is None:
-        return json.dumps({"permissions": {"deny": rules}})
+        return json.dumps({"permissions": {"deny": rules}, "hooks": peer_hooks(write=False)})
     workdir = os.path.realpath(workdir)
     if not os.path.isabs(workdir) or not os.path.isdir(workdir):
         raise ValueError("workdir must be an existing directory")
@@ -127,6 +144,7 @@ def claude_settings(workdir=None, tmp=None):
                     "allowUnsandboxedCommands": False, "excludedCommands": [],
                     "network": {"allowedDomains": [], "strictAllowlist": True},
                     "filesystem": filesystem},
+        "hooks": peer_hooks(write=True),
     })
 
 
@@ -158,6 +176,17 @@ def codex_config(mode, workdir=None, tmp=None):
     table = (f'{{ factory = {{ filesystem = {{ glob_scan_max_depth = 6, {root}, '
              f'":workspace_roots" = {{ {workspace} }} }} }} }}')
     return ['default_permissions="factory"', f"permissions={table}"]
+
+
+def codex_untrusted(workdir):
+    """`-c` values marking the workspace and, for a factory worktree, its project untrusted for one codex call: Codex
+    then skips their own .codex/ layers (config, hooks, rules), so no hook the repository ships can run in a peer
+    call. AGENTS.md files still load."""
+    workdir = os.path.realpath(workdir)
+    if not os.path.isdir(workdir):
+        raise ValueError("workdir must be an existing directory")
+    return [f"projects.{toml_str(path)}.trust_level=\"untrusted\""
+            for path in dict.fromkeys(p for p in (workdir, factory_project(workdir)) if p)]
 
 
 def agy_deny():
@@ -193,6 +222,12 @@ def main(argv):
         try:
             tmp = argv[4] if len(argv) == 5 and argv[4] else None
             print("\n".join(codex_config(argv[2], argv[3] if len(argv) >= 4 else None, tmp)))
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            return 2
+    elif argv[1:2] == ["codex-untrusted"] and len(argv) == 3:
+        try:
+            print("\n".join(codex_untrusted(argv[2])))
         except ValueError as e:
             print(e, file=sys.stderr)
             return 2

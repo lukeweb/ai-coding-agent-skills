@@ -28,7 +28,7 @@ A personal, tool-agnostic collection of reusable skills for AI coding agents. Ea
     ├── multi-agent-dev/   # SKILL.md, assets/, references/ (prompts/), scripts/ (adapters/, lib/)
     ├── multi-agent-herdr/ # same layout as multi-agent-dev, plus Herdr pane scripts
     ├── reviewer/          # SKILL.md, references/criteria.md
-    ├── software-factory/  # README.md (setup), SKILL.md, assets/, references/ (roles/), scripts/ (adapters/, lib/)
+    ├── software-factory/  # README.md (setup), SKILL.md, assets/, references/ (roles/), scripts/ (adapters/, hooks/, lib/)
     └── unit-testing/      # SKILL.md
 ```
 

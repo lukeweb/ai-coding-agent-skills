@@ -58,7 +58,7 @@ model_args=()
 # json output ends in one result object; the filter writes its answer to RESULT and its token usage and cost to
 # RESULT's .usage.json (lib/claude-stream.py).
 set -o pipefail
-env FORCE_PROMPT_CACHING_5M=1 ${tmp_env[@]+"${tmp_env[@]}"} claude \
+env FORCE_PROMPT_CACHING_5M=1 FACTORY_PEER=1 ${tmp_env[@]+"${tmp_env[@]}"} claude \
   -p \
   ${model_args[@]+"${model_args[@]}"} \
   --permission-mode "$permission_mode" \

@@ -66,13 +66,14 @@ Agents exchange work only through self-contained brief and result files, via `sc
   separate instance (its own process or subagent, a fresh context, only its brief), so it is independent of the code
   and tests it checks even on the author's agent and model. The lead's and the architect's designs and specs are the
   exception: their reviewer (`reviewer.design`, else the code reviewer) is another agent, or the same agent on another
-  named model (no model: possibly the same).
+  named model (no model: possibly the same). It runs only for a spec or design this run wrote or changed.
   Prefer another agent or model where one is configured. If no reviewer is available, stop and ask the user.
 - A required role without an agent stops the run; never substitute silently.
 - One instance by default: one architect per change (a cheaper entry for a small one), one implementer per task, one
   code reviewer per task, and one peer call at a time (`limits.parallel_tasks`). More only when the user asks; the
   lead may suggest it. Every gate message gives the call plan for the next phase and the usage so far (`claude` calls
-  report tokens and cost: `factory_state.py RUN usage`). Each brief starts with the run's shared `context.md`.
+  report tokens and cost: `factory_state.py RUN usage`). Each brief carries the run's shared `context.md`.
+- The session's size never stops a run: it compacts by itself and the lead goes on (`roles/lead.md`, *Session size*).
 - Dedicated calls: each review kind and each test type the lead chooses for a task (UI and UX only when `ui_paths`
   change, security only for `security_paths` or security requirements) is its own call with its own brief. Testers
   work after the code only for a high-risk task or a gap.
@@ -93,13 +94,13 @@ Agents exchange work only through self-contained brief and result files, via `sc
 - Commit to the run's branch only after final approval (seed commits stay on worktree branches); push only after
   separate approval.
 - After delivery, a subagent on the smallest model (Claude: Haiku) removes the run's worktrees and their branches; the
-  run's own branch stays until the user merges it (`references/build.md`, *Cleanup*).
+  run's own branch stays until the user merges it (`references/build.md`, *Helper subagents*).
 
 ## Stages
 
-Feature run: intake → idea check (**user decides**) → spec (**user approves**) → design and design review rounds → tests
+Feature run: intake → idea check (**user decides**) → spec (**user approves**) → design and design review (new or changed specs only) → tests
 before the code (testers, if configured) → build (the implementer runs the tests) → gate → tests after the code (high
-risk or a gap) → review (one dedicated call per kind the task needs; as many reviewers as the task's risk asks for) →
+risk, a gap, or a browser check) → review (one dedicated call per kind the task needs; as many reviewers as the task's risk asks for) →
 fix (at most `limits.fix_rounds`, then the user decides) → base check, gate and final review → final approval (**user**)
 → deliver (a commit, or a pull request with `delivery: pr`).
 
@@ -120,8 +121,18 @@ The lead stops and asks the user in the cases listed in `references/roles/lead.m
   read once the spec is approved.
 - `references/analysis.md`: only for an analysis run, or a feature in an area without a spec.
 - `references/adapter-internals.md`: for maintainers, not needed during a run.
-- `assets/spec-template.md`: the built-in spec format.
+- `assets/spec-template.md`: the built-in spec format; `assets/helper-brief.md`: a helper subagent's brief.
 - `scripts/factory_config.py` (config check, role resolution), `scripts/gate.py` (checks and protected paths on one
   commit), `scripts/factory_state.py` (task stages, resume, `status --html` page), `scripts/check-staged.sh` (secret
-  check before a commit), `scripts/run-agent.sh` with `scripts/adapters/` and `scripts/lib/`; tests in
-  `scripts/test_*.py`.
+  check before a commit), `scripts/brief.sh` and `scripts/call.sh` (build a brief, register and make one peer
+  call), `scripts/integrate.py` (an accepted result: commit, gate, apply), `scripts/spec_text.py` (requirement text for
+  a brief), `scripts/lead_usage.py` (the lead's own tokens), `scripts/statusline.py` (percent left before compaction), `scripts/run-agent.sh` with `scripts/adapters/` and
+  `scripts/lib/`; tests in `scripts/test_*.py`.
+
+## Agent-specific notes
+
+- **Claude Code, Codex:** optional hooks (`scripts/hooks/claude/`, `scripts/hooks/codex/`; README, *Optional hooks*)
+  add a note when the session's context is large (they never refuse a run), show an open run at session start and after a compaction, cut
+  long command output and send a peer that ends without the result format back once; in Claude Code a PreCompact
+  hook lets an automatic compaction (`claude --autocompact 200k`) wait while a peer call runs. The skill works the
+  same without them; follow its steps either way.

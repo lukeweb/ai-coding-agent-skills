@@ -7,10 +7,13 @@ Usage (RUN is the run folder, .agent-workflow/runs/RUN_ID):
   factory_state.py RUN add TASK --title TEXT --risk low|medium|high
   factory_state.py RUN call TASK TNN KIND --by AGENT[:MODEL]
                                                     KIND: impl, test, fix, review (one per peer call of the task)
+  factory_state.py RUN call final TNN review --by AGENT[:MODEL]
+                                                    the final review: it belongs to the run, not to a task
   factory_state.py RUN accept TASK TNN --commit SHA --from SHA
   factory_state.py RUN reject TASK TNN
-  factory_state.py RUN gate TASK WORKTREE [--allow GLOB] [--config CONFIG]
-                                                    runs gate.py on the task's commit itself (RUN/gates/TASK-rN.md)
+  factory_state.py RUN gate TASK WORKTREE [--allow GLOB]... [--config CONFIG] [--reason TEXT]
+                                                    runs gate.py on the task's commit itself (RUN/gates/TASK-rN.md);
+                                                    in gate-failed on the same commit, --reason gates it again
   factory_state.py RUN apply TASK
   factory_state.py RUN reviewed TASK                every registered review and test call has a valid result
   factory_state.py RUN done TASK
@@ -18,8 +21,9 @@ Usage (RUN is the run folder, .agent-workflow/runs/RUN_ID):
   factory_state.py RUN drop TASK --reason TEXT
   factory_state.py RUN wait --for TEXT | RUN resume
   factory_state.py RUN status [--html FILE]         every task, its stage and the next step; FILE: a read-only page
-  factory_state.py RUN usage                        tokens and cost of the run's calls, per agent and model, from the
-                                                    RESULT.usage.json files the adapters write (claude and codex)
+  factory_state.py RUN usage                        tokens and cost of the run's calls, per agent and model and per kind
+                                                    of call and role, from the RESULT.usage.json files the adapters
+                                                    write (claude and codex); the lead's own: lead_usage.py
   factory_state.py RUN next                         the next free call id (TNN), after every brief, result and call
   factory_state.py RUN show TNN                     a result's status line, Summary and Findings only
 
@@ -34,8 +38,13 @@ a test call's accepted commit is recorded without moving the stage (tests writte
 gate.py on WORKTREE, which must be at the task's commit, from the task's FROM commit; a gate file is never taken from
 outside. `reviewed` needs a `# Result: COMPLETE` for every registered review and test call, or the line
 `INCOMPLETE TNN: accepted — reason` in decisions.md for one that is not. `fix` is an `accept` of a fix call, from
-`reviewed` or `gate-failed`, and counts one round; past `--fix-rounds` it is refused until `feedback` records the user's answer. Exit 0 on success,
-1 when the move is refused (the message says why), 2 on bad usage.
+`reviewed` or `gate-failed`, and counts one round; past `--fix-rounds` it is refused until `feedback` records the
+user's answer. A gate that failed for a reason outside the commit (a missing `--allow`, a wrong check in the config)
+may run again on the same commit with `--reason`: it is logged, counts no round, and keeps the failed report
+(RUN/gates/TASK-rN-b.md…). A gate that could not run (invalid config) is refused and saves nothing: fix the
+cause and run `gate` again.
+Exit 0 on success, 1 when the move is refused (the message says why), 2 on bad usage, 3 when the gate ran and
+FAILED (the stage gate-failed is saved).
 
 `--by` names the entry making the call (its model empty for the CLI default); it must be an entry of the call's role
 in the config `init` recorded (default .agent-workflow/factory.yml, read again at each call). Every call is a separate
@@ -171,7 +180,9 @@ def configured(state, kind, by):
     cfg = load_config(state["config"])
     roles = ROLE_OF[kind]
     pool = {e for key, items in cfg.entries.items() if key.split(".")[0] in roles for e in items}
-    need(by in pool, f"{show(by)} is not a {' or '.join('roles.' + r for r in roles)} entry in {state['config']}")
+    names = ", ".join(sorted(e[0] + (f":{e[1]}" if e[1] else "") for e in pool)) or "none"
+    need(by in pool, f"{show(by)} is not a {' or '.join('roles.' + r for r in roles)} entry in {state['config']}; "
+                     f"--by takes the short names used there: {names}")
 
 
 def cmd_init(run, opts):
@@ -210,14 +221,22 @@ def show(by):
 
 
 def cmd_call(run, state, task, call, kind, opts):
-    t = task_of(state, task)
+    final = task == "final"
+    t = None if final else task_of(state, task)
     need(CALL.fullmatch(call), "a call id is T plus two or more digits")
-    need(kind in KINDS, f"kind is one of {', '.join(KINDS)}")
+    need(kind in KINDS, f"kind is one of {', '.join(KINDS)}, not {kind} (every kind of review is `review`)")
     m = BY.fullmatch(opts.get("by", ""))
     need(m, "call needs --by AGENT[:MODEL], the entry making the call")
     by = (m.group(1), m.group(2))
     configured(state, kind, by)
-    need(all(call not in other["calls"] for other in state["tasks"].values()), f"call {call} is registered already")
+    need(all(call not in other["calls"] for other in state["tasks"].values()) and call not in state.get("final", {}),
+         f"call {call} is registered already")
+    if final:
+        need(kind == "review", "final takes only review calls")
+        need(state["tasks"] and all(other["stage"] in ("done", "dropped") for other in state["tasks"].values()),
+             "the final review starts when every task is done or dropped")
+        state.setdefault("final", {})[call] = list(by)
+        return f"final review: call {call} registered"
     need(t["stage"] not in ("done", "dropped"), f"task {task} is {t['stage']}")
     if kind == "impl":
         need(t["stage"] in ("planned", "building"), f"an impl call needs stage planned or building, not {t['stage']}")
@@ -244,7 +263,8 @@ def cmd_accept(run, state, task, call, opts):
     kind = t["calls"][call]
     need(kind in ("impl", "test", "fix"), f"call {call} is a {kind}; only impl, test and fix results are accepted")
     need(run.result_file(call) is not None, f"no result for {call} in results/")
-    need(reviewed_line(run, call, "accepted"), f"decisions.md has no line `REVIEWED {call}: accepted — reason`")
+    need(reviewed_line(run, call, "accepted"), f"decisions.md has no line `REVIEWED {call}: accepted — reason` "
+                                               "(at the start of a line, with a reason on the same line)")
     for key in ("commit", "from"):
         need(SHA.fullmatch(opts.get(key, "")), f"accept needs --{key} SHA")
     if kind == "test":
@@ -295,7 +315,9 @@ def read_gate(path):
 
 def cmd_gate(run, state, task, worktree, opts):
     t = task_of(state, task)
-    need(t["stage"] == "accepted", f"the gate runs in stage accepted, not {t['stage']}")
+    again = t["stage"] == "gate-failed"
+    need(t["stage"] == "accepted" or again, f"the gate runs in stage accepted, not {t['stage']}")
+    need(not again or opts.get("reason"), "a gate again in stage gate-failed needs --reason (why the commit may pass)")
     need(os.path.isdir(worktree), f"no worktree {worktree}")
     head_commit = subprocess.run(["git", "-C", worktree, "rev-parse", "HEAD"], capture_output=True, text=True)
     need(head_commit.returncode == 0, f"{worktree} is not a Git worktree")
@@ -303,9 +325,14 @@ def cmd_gate(run, state, task, worktree, opts):
          f"{worktree} is at {head_commit.stdout.strip()[:12]}, not the task's commit {t['commit'][:12]}")
     os.makedirs(os.path.join(run.folder, "gates"), exist_ok=True)
     path = os.path.join(run.folder, "gates", f"{task}-r{t['rounds']}.md")
+    suffix = 0
+    while again and os.path.exists(path):
+        suffix += 1
+        path = os.path.join(run.folder, "gates", f"{task}-r{t['rounds']}-{chr(ord('a') + suffix)}.md")
     cmd = [sys.executable, GATE, worktree, t["from"], path]
-    if opts.get("allow"):
-        cmd += ["--allow", opts["allow"]]
+    allowed = opts.get("allow", [])
+    for glob in allowed:
+        cmd += ["--allow", glob]
     if opts.get("config"):
         cmd += ["--config", opts["config"]]
     res = subprocess.run(cmd, capture_output=True, text=True)
@@ -317,7 +344,8 @@ def cmd_gate(run, state, task, worktree, opts):
     need(head["verdict"] == ("PASS" if res.returncode == 0 else "FAIL"), "the gate's report and exit code disagree")
     t["gate"] = {"verdict": head["verdict"], "file": path}
     t["stage"] = "gated" if head["verdict"] == "PASS" else "gate-failed"
-    log(t, f"gate {head['verdict']}" + (f" (allowed {opts['allow']})" if opts.get("allow") else ""))
+    log(t, f"gate {head['verdict']}" + (f" (allowed {', '.join(allowed)})" if allowed else "")
+        + (f" again: {opts['reason']}" if again else ""))
     return f"task {task}: gate {head['verdict']}, stage {t['stage']} ({res.stdout.strip()})"
 
 
@@ -385,11 +413,12 @@ def cmd_status(run, state, opts):
         lines.append(f"WAITING for the user: {state['waiting']['for']} (since {state['waiting']['since']})")
     for task, t, rounds, nxt in status_rows(state):
         lines.append(f"{task} {t['stage']:<11} risk={t['risk']:<6} rounds={rounds:<5} {t['title']} -> {nxt}")
+    for call, by in sorted(state.get("final", {}).items()):
+        lines.append(f"final review {call} by {show(tuple(by))}: {result_status(run, call) or 'no result yet'}")
     totals = usage_rows(run)
     if totals:
         calls = sum(r["calls"] for r in totals.values())
-        lines.append(f"usage: {calls} calls with a report, ${sum(r['cost_usd'] for r in totals.values()):.2f} "
-                     "(details: usage)")
+        lines.append(f"usage: {calls} calls with a report, {cost_text(totals)} (details: usage)")
     if opts.get("html"):
         write_html(run, state, opts["html"])
         lines.append(f"page written: {os.path.abspath(opts['html'])}")
@@ -399,8 +428,9 @@ def cmd_status(run, state, opts):
 USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 
 
-def usage_rows(run):
-    """Sum RUN/results/*.usage.json per agent (from the file name) and model (from the file)."""
+def usage_rows(run, per_role=False):
+    """Sum RUN/results/*.usage.json per agent (from the file name) and model (from the file), or PER_ROLE: per kind of
+    call and role, the middle of the file name (TNN-TYPE-ROLE-AGENT)."""
     folder = os.path.join(run.folder, "results")
     totals = {}
     for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
@@ -417,6 +447,8 @@ def usage_rows(run):
         agent = name[: -len(".usage.json")].rsplit("-", 1)[-1]
         models = u.get("models") if isinstance(u.get("models"), list) else []
         key = (agent, ",".join(str(m) for m in models) or "?")
+        if per_role:
+            key = ("-".join(name[: -len(".usage.json")].split("-")[1:-1]) or "?",)
         row = totals.setdefault(key, {"calls": 0, "cost_usd": 0.0, "unpriced": 0, **{k: 0 for k in USAGE_FIELDS}})
         row["calls"] += 1
         for k in USAGE_FIELDS:
@@ -426,6 +458,16 @@ def usage_rows(run):
         else:
             row["unpriced"] += 1
     return totals
+
+
+def cost_text(totals):
+    """The summed cost, saying when some calls reported none (Codex reports tokens only)."""
+    cost = sum(r["cost_usd"] for r in totals.values())
+    calls = sum(r["calls"] for r in totals.values())
+    unpriced = sum(r["unpriced"] for r in totals.values())
+    if unpriced == calls:
+        return "cost n/a"
+    return f"${cost:.2f}" + (f" for priced calls ({unpriced} without a cost)" if unpriced else "")
 
 
 def cmd_next(run):
@@ -439,6 +481,7 @@ def cmd_next(run):
     if os.path.exists(os.path.join(run.folder, "state.json")):
         for task in run.load().get("tasks", {}).values():
             used += [int(c[1:]) for c in task.get("calls", {}) if re.fullmatch(r"T\d+", c)]
+        used += [int(c[1:]) for c in run.load().get("final", {}) if re.fullmatch(r"T\d+", c)]
     return f"T{max(used) + 1:02d}"
 
 
@@ -469,13 +512,21 @@ def cmd_usage(run):
     totals = usage_rows(run)
     if not totals:
         return "no usage recorded (claude and codex calls report it)"
-    lines, cost = [], 0.0
-    for (agent, model), r in sorted(totals.items()):
-        cost += r["cost_usd"]
-        lines.append(f"{agent} {model}: {r['calls']} calls, input {r['input_tokens']}, output {r['output_tokens']}, "
+    lines = []
+    rows = sorted(totals.items()) + [None] + sorted(usage_rows(run, per_role=True).items())
+    for row in rows:
+        if row is None:
+            lines.append("per kind of call and role:")
+            continue
+        key, r = row
+        priced = r["calls"] - r["unpriced"]
+        cost = (f"${r['cost_usd']:.2f}" + (f" ({r['unpriced']} without a cost)" if r["unpriced"] else "")
+                if priced else "cost n/a")
+        lines.append(f"{' '.join(key)}: {r['calls']} calls, input {r['input_tokens']}, output {r['output_tokens']}, "
                      f"cache write {r['cache_creation_input_tokens']}, cache read {r['cache_read_input_tokens']}, "
-                     f"${r['cost_usd']:.2f}" + (f" ({r['unpriced']} without a cost)" if r["unpriced"] else ""))
-    lines.append(f"total ${cost:.2f} as reported by the CLI (API prices; a plan's limit may weigh tokens otherwise)")
+                     + cost)
+    lines.append(f"total {cost_text(totals)} as reported by the CLI (API prices; a plan's limit may weigh tokens "
+                 "otherwise)")
     return "\n".join(lines)
 
 
@@ -509,6 +560,9 @@ generated {e(now())} (static: run <code>status --html</code> again to refresh)</
         f.write(page)
 
 
+REPEATED = ("--allow",)
+
+
 def parse_opts(args):
     pos, opts = [], {}
     i = 0
@@ -516,7 +570,10 @@ def parse_opts(args):
         if args[i].startswith("--"):
             if i + 1 >= len(args):
                 raise SystemExit(f"{args[i]} needs a value")
-            opts[args[i][2:]] = args[i + 1]
+            if args[i] in REPEATED:
+                opts.setdefault(args[i][2:], []).append(args[i + 1])
+            else:
+                opts[args[i][2:]] = args[i + 1]
             i += 2
         else:
             pos.append(args[i])
@@ -582,7 +639,7 @@ def main(argv):
             msg = handlers[cmd]()
         run.save(state)
         print(msg)
-        return 0
+        return 3 if cmd == "gate" and state["tasks"][pos[0]]["stage"] == "gate-failed" else 0
     except Refused as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1

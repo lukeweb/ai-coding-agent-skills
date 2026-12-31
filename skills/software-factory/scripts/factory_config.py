@@ -6,9 +6,9 @@ Usage:
       Exit 0 and print a role summary when valid; exit 1 with every error otherwise.
       Warnings (unknown keys, ignored models) go to stderr and do not fail.
   factory_config.py resolve ROLE [N] [CONFIG]
-      Print `agent=A model=M subagent=B transport=T timeout=S engine=E provider=P base_url=U wire_api=W` for entry N
-      (1-based, default 1) of ROLE. engine is cli for claude/codex/antigravity; codex or api for an external agent,
-      whose key the runner reads from factory.secrets.yml next to CONFIG.
+      Print `agent=A model=M subagent=B transport=T timeout=S engine=E provider=P base_url=U wire_api=W effort=F short=M` for
+      entry N (1-based, default 1) of ROLE. engine is cli for claude/codex/antigravity; codex or api for an external
+      agent, whose key the runner reads from factory.secrets.yml next to CONFIG.
       ROLE is lead, architect, implementer, reviewer, reviewer.KIND (design, spec, code, ui, ux, security, fix, final:
       design and spec resolve to reviewer.design, ui, ux and security to their own entries if split, every other kind
       to reviewer.code), tester, or
@@ -17,7 +17,10 @@ Usage:
       model is the CLI model id, or empty: then pass no MODEL and the CLI uses its own default.
       subagent is false (a separate CLI process started with run-agent.sh) or true (the lead's own subagent on
       that model). The lead never takes a role entry itself.
-      timeout is limits.peer_timeout_seconds, or its default.
+      timeout is limits.peer_timeout_seconds, or its default. effort is the entry's reasoning effort, or empty.
+      short is the model's name in factory.yml (for `factory_state.py call --by agent:short`), or empty.
+  factory_config.py peer-skills ROLE [CONFIG]
+      Print the files peer_skills lists for ROLE (architect, implementer, reviewer, tester), one per line.
 
 CONFIG defaults to .agent-workflow/factory.yml in the current directory. Needs PyYAML.
 """
@@ -69,7 +72,7 @@ TOP_KEYS = {"profile", "transport", "agents", "roles", "gates", "limits", "spec"
             "security_paths", "protected_paths", "review_routing", "always_ask", "delivery", "project", "dev_ports",
             "peer_skills"}
 LIMIT_DEFAULTS = {"fix_rounds": 2, "question_rounds": 1, "peer_timeout_seconds": 900, "check_timeout_seconds": 1800,
-                  "parallel_tasks": 1, "design_rounds": 3}
+                  "parallel_tasks": 1, "design_rounds": 3, "context_warn": 120000, "context_compact": 170000}
 # How many eligible code reviewers a task gets, by the risk the lead rates it: a number or "all". One by default;
 # the lead may suggest more and the user decides.
 ROUTING_DEFAULTS = {"low": 1, "medium": 1, "high": 1}
@@ -144,7 +147,10 @@ class Config:
         for name, value in (d.get("limits") or {}).items() if isinstance(d.get("limits"), dict) else ():
             if name == "architect_min_tasks":
                 continue
-            if name not in LIMIT_DEFAULTS:
+            if name == "context_block":
+                self.warnings.append("limits.context_block is no longer used (a run starts at any session size): "
+                                     "remove it")
+            elif name not in LIMIT_DEFAULTS:
                 self.warnings.append(f"unknown limit: {name}")
             elif not isinstance(value, int) or isinstance(value, bool) or value < 0:
                 self.err(f"limits.{name} must be a non-negative integer")
@@ -157,6 +163,8 @@ class Config:
         for name in ("parallel_tasks", "design_rounds"):
             if self.limits[name] < 1:
                 self.err(f"limits.{name} must be at least 1")
+        if self.limits["context_compact"] < self.limits["context_warn"]:
+            self.err("limits.context_compact must not be below limits.context_warn")
         if self.limits["parallel_tasks"] > 1 and self.profile != "advanced":
             self.warnings.append(f"limits.parallel_tasks is {self.limits['parallel_tasks']}, but the {self.profile} "
                                  "profile runs one peer call at a time; set it to 1")
@@ -659,9 +667,20 @@ def load(path):
 
 
 def main(argv):
-    if len(argv) < 2 or argv[1] not in ("validate", "resolve"):
+    if len(argv) < 2 or argv[1] not in ("validate", "resolve", "peer-skills"):
         sys.exit(__doc__)
     default = os.path.join(".agent-workflow", "factory.yml")
+    if argv[1] == "peer-skills":
+        if len(argv) not in (3, 4) or argv[2] not in PEER_SKILL_ROLES:
+            sys.exit(__doc__)
+        cfg = load(argv[3] if len(argv) == 4 else default)
+        if cfg.errors:
+            for e in cfg.errors:
+                print(f"error: {e}", file=sys.stderr)
+            return 1
+        for path in cfg.peer_skills.get(argv[2], []):
+            print(path)
+        return 0
     if argv[1] == "validate":
         cfg = load(argv[2] if len(argv) > 2 else default)
     else:
@@ -682,7 +701,8 @@ def main(argv):
               + f"; delivery={cfg.delivery}; checks={len(cfg.checks)}; protected_paths={len(cfg.protected_paths)}"
               + f"; always_ask={len(cfg.always_ask)}")
         print(f"  limits: parallel_tasks={cfg.limits['parallel_tasks']}, design_rounds={cfg.limits['design_rounds']}, "
-              f"fix_rounds={cfg.limits['fix_rounds']}")
+              f"fix_rounds={cfg.limits['fix_rounds']}, context_warn={cfg.limits['context_warn']}, "
+              f"context_compact={cfg.limits['context_compact']}")
         for role, files in cfg.peer_skills.items():
             print(f"  peer_skills {role}: {', '.join(files)}")
         for key, entries in cfg.entries.items():
@@ -698,7 +718,8 @@ def main(argv):
         print(f"error: {e.args[0]}", file=sys.stderr)
         return 1
     print(f"agent={agent} model={model} subagent={'true' if sub else 'false'} transport={transport} timeout={timeout} "
-          + " ".join(f"{k}={v}" for k, v in extra.items()))
+          + " ".join(f"{k}={v}" for k, v in extra.items())
+          + f" short={next((s for s, m in MODELS.get(agent, {}).items() if m == model), model)}")
     return 0
 
 
